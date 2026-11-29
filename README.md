@@ -35,6 +35,7 @@ ct_move <start|stop|status> [duration] [startX startY startZ endX endY endZ] [lo
 ct_orbit <start|stop|status> [duration] [degrees] [x y z]
 ct_screenshot [filename] [--overlays]
 ct_fov [degrees|reset]
+ct_hide <name> [radius] | show | status
 ct_settings list | get <Section.Key> | set <Section.Key> <value>
 ct_mark <tool|pick <mark>|list [kind|all]|build [list|new <name>|use <id|name>]|return|show|hide|auto|export|reload|clear [kind]|remove <id|label>|goto <id|label>|shot <label>|point <label> [x y z]>
 ct_path <list|play <id|label> [duration] [waypoints|forward|look x y z]|stop|status|preview <id|label>>
@@ -345,6 +346,7 @@ Commands:
 - `ct_shot measure <render folder or .render.json> [aspect]` measures a finished render again from its frame log with the check's code, writes `<shot>.measure.json` beside it, and compares the subject's size and position with the shot's newest check report.
 - `ct_shot new <name>`, `ct_shot key [time]` and `ct_shot save [name]` build a shot by hand: each key stores the free camera at the current replay time.
 - `ct_fov <degrees|reset>` sets the field of view outside shots; `ct_status` reports field of view and roll.
+- `ct_hide <name> [radius=80]` stops drawing every object whose name starts with `<name>` within the radius of the camera, for example `ct_hide ForceField` removes the trader dome from shots. Only renderers on this client change: colliders, effect areas and saved data stay. Run it again after a teleport, because reloaded areas draw again. `ct_hide show` draws them again; `ct_hide status` counts hidden renderers.
 
 ### Framing
 
