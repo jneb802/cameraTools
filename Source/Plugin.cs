@@ -74,6 +74,7 @@ namespace cameraTools
             CreativeZoneCameraController.RegisterCommands();
             ReplayCommands.Register();
             AgentCommands.Register();
+            HideCommands.Register();
             cameraTools.Replay.Shots.ShotCommands.Register();
             MarkerCommands.Register();
             StageCommands.Register();
