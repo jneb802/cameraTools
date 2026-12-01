@@ -40,6 +40,8 @@ namespace cameraTools.Replay.Shots
         public List<SpeedKey> speed = new();
         public List<ShakeRule> shakeOnEvents = new();
         public List<string> hide = new() { "drops" };
+        /// <summary>Copied to every shot written for the intent; see <see cref="PropSpec"/>.</summary>
+        public List<PropSpec> props = new();
         public int keep = 4;
         public float minScore = 0.6f;
         public string note = "";
@@ -114,6 +116,7 @@ namespace cameraTools.Replay.Shots
             if (!new[] { "static", "push", "dolly", "orbit", "track", "locked" }.Contains(intent.move)) throw new ArgumentException($"move '{intent.move}' must be static, push, dolly, orbit, track or locked");
             Framing.ParseSize(intent.size ?? "full");
             Framing.ParsePlace(intent.place, aspect);
+            foreach (PropSpec prop in intent.props) { ShotProps.Validate(prop, _replayPlayer.Tracks); ShotProps.FindPrefab(prop.prefab); }
             (float start, float end) = Window();
             if (end <= start || intent.moment < start || intent.moment > end) throw new ArgumentException($"{intent.name}: the window must contain the moment {intent.moment}");
             Bounds area = _replayPlayer.Tracks.FightArea();
@@ -368,7 +371,7 @@ namespace cameraTools.Replay.Shots
                 replay = _replay, name = _intent.name + suffix, start = (float)Math.Round(start, 3), end = (float)Math.Round(end, 3), camera = keys,
                 lookSmoothing = _intent.lookSmoothing ?? (_intent.move switch { "orbit" => 0f, "locked" => 0f, "track" => 0.25f, "static" => 0.15f, _ => 0.2f }),
                 keepInFrame = _partner != null ? new List<string> { _intent.subject, _intent.partner! } : new List<string> { _intent.subject },
-                hide = _intent.hide, speed = _intent.speed, shakeOnEvents = _intent.shakeOnEvents,
+                hide = _intent.hide, props = _intent.props, speed = _intent.speed, shakeOnEvents = _intent.shakeOnEvents,
                 framing = new FramingSpec
                 {
                     subject = _intent.subject, partner = _intent.partner, size = size == SizeName(_intent.size) ? (_intent.size ?? "full") : size, place = _intent.place,

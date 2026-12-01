@@ -45,6 +45,9 @@ namespace cameraTools.Replay.Shots
         private readonly Queue<(string Path, RenderOptions Options)> _queue = new();
         private bool? _autoFocus;
         private bool _dofWasEnabled;
+        // The running shot's props; not built while the pixel pass measures, so they never count as something in front of an actor.
+        private ShotProps? _props;
+        private bool _pixelPass;
 
         internal sealed class RenderOptions
         {
@@ -101,6 +104,7 @@ namespace cameraTools.Replay.Shots
             if (shot.replay.Length > 0 && !string.Equals(shot.replay, playing, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"The shot is for replay '{shot.replay}' but '{playing}' is playing");
             if (shot.end > player.Duration + 0.01f) throw new ArgumentException($"Shot end {shot.end} is after the replay ends ({player.Duration:F2})");
+            foreach (PropSpec prop in shot.props) ShotProps.FindPrefab(prop.prefab);
             return new ShotEvaluator(shot, player.Tracks, Heights(player), player.Events);
         }
 
@@ -141,6 +145,8 @@ namespace cameraTools.Replay.Shots
             CreativeZoneCameraController.StopOrbit();
             CreativeZoneCameraController.StopMove();
             cameraTools.Markers.PathPlayer.Stop();
+            ClearProps();
+            if (!_pixelPass) _props = new ShotProps(evaluator.Shot, player.Tracks);
             _evaluator = evaluator;
             _mode = mode;
             _at = new ShotTime(Clamp(time), 0f, evaluator.FreezeAt(Clamp(time)) != null);
@@ -175,7 +181,15 @@ namespace cameraTools.Replay.Shots
             SetTimeScale(1f);
             EndFocus();
             RestoreHidden();
+            ClearProps();
+            _pixelPass = false;
             return Status();
+        }
+
+        private void ClearProps()
+        {
+            _props?.Dispose();
+            _props = null;
         }
 
         internal string Status()
@@ -240,8 +254,9 @@ namespace cameraTools.Replay.Shots
         {
             if (_mode == Mode.Idle || _evaluator == null) return;
             HideRequested();
-            if (!ReplayPlayer.IsPlaying) { _mode = Mode.Idle; _evaluator = null; SetTimeScale(1f); return; }
+            if (!ReplayPlayer.IsPlaying) { _mode = Mode.Idle; _evaluator = null; SetTimeScale(1f); ClearProps(); return; }
             Apply(_at, _mode == Mode.Render ? 1f / Mathf.Max(1, _render?.Fps ?? 60) : Time.unscaledDeltaTime, smooth: _mode != Mode.Hold || _hasSmoothLook);
+            _props?.Update(_at.Replay);
         }
 
         private void Apply(ShotTime at, float delta, bool smooth)
@@ -445,6 +460,7 @@ namespace cameraTools.Replay.Shots
             using PixelPass pass = new(Mathf.RoundToInt(144 * aspect), 144);
             using (new CleanFrame(false))
             {
+                _pixelPass = true;
                 Begin(evaluators[0], Mode.Hold, times[0]);
                 _cancel = false;
                 for (int index = 0; index < times.Count && !_cancel; index++)
