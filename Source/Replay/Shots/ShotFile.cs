@@ -30,6 +30,8 @@ namespace cameraTools.Replay.Shots
         public List<string> keepInFrame = new();
         /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams.</summary>
         public List<string> hide = new();
+        /// <summary>Prefab models shown on actor bones during replay time windows, for example a nocked arrow. See <see cref="PropSpec"/>.</summary>
+        public List<PropSpec> props = new();
         public DofSettings? dof;
         /// <summary>What the shot is meant to show; the check measures framing against it. See <see cref="FramingSpec"/>.</summary>
         public FramingSpec? framing;
@@ -175,6 +177,7 @@ namespace cameraTools.Replay.Shots
                 Ease(key.ease);
             }
             foreach (string actor in Shot.keepInFrame) _tracks.Get(actor);
+            foreach (PropSpec prop in Shot.props) ShotProps.Validate(prop, _tracks);
             foreach (SpeedKey key in Shot.speed)
                 if (key.speed < 0.05f || key.speed > 4f) throw new ArgumentException($"Speed {key.speed} at {key.t} must be from 0.05 to 4");
             foreach (FreezeKey freeze in Shot.freezes)

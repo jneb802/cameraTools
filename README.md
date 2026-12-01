@@ -311,6 +311,7 @@ A shot file is a camera move timed in replay seconds. While it plays it owns the
 | `shake`, `shakeOnEvents` | rotation shake in degrees, at fixed times or on every `death`, `hit`, `damage` or `attack` event (optionally of one `actor`, `minTaken` for hits). The same every run |
 | `keepInFrame` | actors the check requires on screen |
 | `hide` | `drops` hides dropped items and their loot beams while the shot runs |
+| `props` | prefab models shown on an actor's bone during replay time windows, for example a nocked arrow on a bow that shows none. See [Props](#props) |
 | `dof` | drives the game's depth of field: `focus` is `lookAt` or a distance in meters |
 | `framing` | what the shot is meant to show; the check measures against it (see [Framing](#framing)) |
 
@@ -336,6 +337,36 @@ A freeze stops the recorded fight at one replay time while the camera keeps movi
 - The output length is the speed integral plus every freeze's seconds; `outputSeconds` in `ct_shot status` includes them.
 - The check measures the camera every 0.25 s of output inside a freeze; the pixel pass measures replay times only, so it sees a freeze at its first frame. `ct_shot preview` and `--strip` add stills at the start, middle and end of each freeze, named `<shot>-<time>f<seconds>.png`; ask for one with `<time>@<seconds>`.
 - The render's frame log gives each frame's `frozen` seconds (0 outside freezes) and `speed` 0 while frozen.
+
+### Props
+
+A prop shows a prefab's model on a recorded actor between two replay times. It fixes what the recording cannot show, such as a bow whose model has no nocked arrow:
+
+```json
+"props": [
+  {"prefab": "ArrowCarapace", "actor": "1276435241:411080", "from": 64.0, "to": 65.2,
+   "bone": "RightHand", "toward": "LeftHand", "length": 1.1}
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `prefab` | the prefab whose model is shown (an item such as `ArrowCarapace`, or any prefab the game has loaded) |
+| `actor` | the actor (`user:id`) the prop is placed on |
+| `from`, `to` | replay seconds the prop is shown; outside them it is hidden |
+| `bone` | name of a transform in the actor's object; the prop's anchor point sits on it. Player bones include `RightHand`, `LeftHand`, `RightHand_Attach`, `LeftHand_Attach`, `Head`, `Hips` |
+| `offset` | `[x, y, z]` metres from `bone`, turned with the bone (default `[0, 0, 0]`) |
+| `toward` | name of a second transform; the prop's forward axis points from the anchor at it, kept upright to the world. `towardOffset` moves that aim point in the `toward` bone's frame |
+| `rotation` | without `toward`: `[x, y, z]` degrees from the bone's rotation; the prop's forward axis lies along the bone's turned Z axis |
+| `roll` | degrees turned around the forward axis |
+| `forwardAxis` | the model axis that points forward: `x`, `y`, `z`, `-x`, `-y` or `-z`. Default: the longest side of the model's bounds, positive. If an arrow points backwards, give the negative axis |
+| `length` | metres; the model is scaled evenly so its size along the forward axis is this. Default: its own size |
+| `anchor` | the model point placed on the bone: `back` (default: the rear end along the forward axis, the nock of an arrow), `center`, `front` or `pivot` (the prefab's origin) |
+
+- The prop is a copy of the prefab's meshes and materials only: it has no colliders, physics, network object or item behaviour, and it is not part of the replay. It is built when the shot starts, follows the bone every frame, and is destroyed when the shot stops. It works on any recording, including ones made before props existed.
+- It shows in `ct_shot play`, `preview`, `--strip` and `render`. The ray check ignores it (it has no colliders) and the pixel pass does not build it, so it never counts as something in front of an actor.
+- An unknown actor, prefab or axis, or `to` not after `from`, rejects the shot. A bone the actor does not have hides the prop and logs `[Shots] Prop <prefab>: actor <id> has no transform named '<name>'` once.
+- A solve intent may carry `props`; they are copied into every shot it writes.
 
 Commands:
 
