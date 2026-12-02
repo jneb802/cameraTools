@@ -87,6 +87,12 @@ namespace cameraTools.Replay
         public int Zones;
         public int SceneObjects;
         public int Actors;
+        public bool? AllowFly;
+        public bool FlyDuringTake;
+
+        [JsonIgnore] public string FlyStatus => AllowFly.HasValue
+            ? $"allowFly={AllowFly.Value.ToString().ToLowerInvariant()} flyDuringTake={FlyDuringTake.ToString().ToLowerInvariant()}"
+            : "";
         public List<ReplayMod> Mods = new();
         /// <summary>Prefab hash to name, for every prefab the recording uses, so playback can name what it cannot load.</summary>
         public Dictionary<int, string> Prefabs = new();
