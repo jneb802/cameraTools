@@ -508,7 +508,8 @@ Actions (`ct_stage do <id|player> <action> [key=value ...]`); with `after=<label
 | `release` | back to its own AI | `hunt` (true), `target` (an actor to attack) |
 | `wake`, `sleep` | a creature's sleep, as at the start of a camp | |
 | `place` | teleport to `at`, facing `toward` or `facing` | `at`, `toward`, `facing` |
-| `equip` | equip an item from the inventory | `item` (prefab name) |
+| `equip` | equip an item from the inventory; a creature that does not carry the item is given one first, so it can hold a lantern or a torch | `item` (prefab name) |
+| `unequip` | put an equipped item away, or `all` of them (a Dvergr's crossbow, for a scene where it should not be armed) | `item` (prefab name or `all`) |
 | `health` | set the actor's health (raising its maximum if needed), for example to bring on a boss phase or set up a one-hit kill | `value` |
 
 Points are `[x, z]` (snapped to the ground) or `[x, y, z]`; `facing` is degrees clockwise from north (+z). Targets (`toward`, `to`, `target`) are an actor id, `player`, a marker label or a point.

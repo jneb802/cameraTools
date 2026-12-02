@@ -129,7 +129,7 @@ namespace cameraTools.Staging
     /// </summary>
     internal sealed class StageAction
     {
-        public static readonly string[] Kinds = { "hold", "walk", "face", "attack", "release", "wake", "sleep", "place", "equip", "block", "guide", "health" };
+        public static readonly string[] Kinds = { "hold", "walk", "face", "attack", "release", "wake", "sleep", "place", "equip", "unequip", "block", "guide", "health" };
 
         public string Actor = "";
         public string Do = "";
@@ -229,8 +229,8 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"{action.Name}: place needs 'at'");
             if (action.Do == "health" && (action.Value is not float value || value < 1f))
                 throw new ArgumentException($"{action.Name}: health needs value=<health of 1 or more>");
-            if (action.Do == "equip" && action.Item.Length == 0)
-                throw new ArgumentException($"{action.Name}: equip needs 'item'");
+            if ((action.Do == "equip" || action.Do == "unequip") && action.Item.Length == 0)
+                throw new ArgumentException($"{action.Name}: {action.Do} needs 'item'");
             return action;
         }
 
