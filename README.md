@@ -377,7 +377,7 @@ Commands:
 - `ct_shot measure <render folder or .render.json> [aspect]` measures a finished render again from its frame log with the check's code, writes `<shot>.measure.json` beside it, and compares the subject's size and position with the shot's newest check report.
 - `ct_shot new <name>`, `ct_shot key [time]` and `ct_shot save [name]` build a shot by hand: each key stores the free camera at the current replay time.
 - `ct_fov <degrees|reset>` sets the field of view outside shots; `ct_status` reports field of view and roll.
-- `ct_hide <name> [radius=80]` stops drawing every object whose name starts with `<name>` within the radius of the camera, for example `ct_hide ForceField` removes the trader dome from shots. Only renderers on this client change: colliders, effect areas and saved data stay. Run it again after a teleport, because reloaded areas draw again. `ct_hide show` draws them again; `ct_hide status` counts hidden renderers.
+- `ct_hide <name> [radius]` stops drawing every object whose name starts with `<name>` within `radius` metres of the camera (a bare number, default 80), for example `ct_hide ForceField` removes the trader dome from shots and `ct_hide Player_tombstone 200` removes a tombstone and its name label. It turns off renderers and world-space canvases (name labels) on this client only: colliders, effect areas and saved data stay. Run it again after a teleport, because reloaded areas draw again. `ct_hide show` draws them again; `ct_hide status` counts hidden renderers and canvases.
 
 ### Framing
 
