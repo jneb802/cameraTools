@@ -61,6 +61,8 @@ namespace cameraTools.Replay.Shots
             public bool KeepFrames;
             /// <summary>Test option: caps the game's frame rate during the render to prove output does not depend on it.</summary>
             public int FpsCap;
+            /// <summary>Renders a shot whose area is not loaded (see <see cref="LoadedArea"/>) and logs a warning instead of refusing it.</summary>
+            public bool AllowUnloaded;
         }
 
         private void Awake() => Instance = this;
@@ -336,8 +338,17 @@ namespace cameraTools.Replay.Shots
         {
             ShotEvaluator evaluator = Evaluator(path);
             Stopwatch clock = Stopwatch.StartNew();
-            ShotAnalysis analysis = ShotCheck.Analyse(evaluator, aspect, new CheckSettings(), ShotCheck.Canopies(evaluator));
             string report = Path.ChangeExtension(path, ".check.json");
+            // Without the shot's ground loaded, the ray checks would measure missing terrain; report only the cause.
+            if (LoadedArea.Find(evaluator) is LoadedArea.Failure unloaded)
+            {
+                ShotAnalysis refused = new();
+                refused.Issues.Add(unloaded.Issue());
+                WriteCheck(report, path, evaluator, aspect, refused, null);
+                _jobResult = $"check {evaluator.Shot.name}: refused, {unloaded.Message}";
+                return $"ERROR: {unloaded.Message} report={report}" + IssueLines(refused.Issues);
+            }
+            ShotAnalysis analysis = ShotCheck.Analyse(evaluator, aspect, new CheckSettings(), ShotCheck.Canopies(evaluator));
             WriteCheck(report, path, evaluator, aspect, analysis, null);
             _jobResult = $"check {evaluator.Shot.name}: {analysis.Issues.Count} issues score={analysis.Score:F2}";
             return $"OK: issues={analysis.Issues.Count} score={analysis.Score:F2} seconds={clock.Elapsed.TotalSeconds:F2} report={report}" + IssueLines(analysis.Issues);
@@ -371,6 +382,8 @@ namespace cameraTools.Replay.Shots
         {
             ShotEvaluator evaluator = Evaluator(path);
             if (_mode == Mode.Render || _rendering) throw new InvalidOperationException("A render is running; use ct_shot render cancel");
+            // The plain check writes the refusal to the report.
+            if (LoadedArea.Find(evaluator) != null) return Check(path, aspect);
             _shotPath = path;
             StartCoroutine(PixelRoutine(evaluator, path, aspect, rate, debug));
             return $"ACCEPTED: pixel check of {evaluator.Shot.name} at {rate:F0} samples a second; poll ct_shot status until mode=idle";
@@ -672,12 +685,28 @@ namespace cameraTools.Replay.Shots
 
         internal string Render(string path, RenderOptions options)
         {
-            if (_rendering) { _queue.Enqueue((path, options)); return $"ACCEPTED: queued {Path.GetFileName(path)} position={_queue.Count}"; }
             ShotEvaluator evaluator = Evaluator(path);
+            string? warning = AreaWarning(evaluator, options);
+            // A queued shot is checked again when its render starts.
+            if (_rendering) { _queue.Enqueue((path, options)); return $"ACCEPTED: queued {Path.GetFileName(path)} position={_queue.Count}"; }
             _shotPath = path;
             _rendering = true;
-            StartCoroutine(RenderRoutine(evaluator, options));
-            return $"ACCEPTED: rendering {evaluator.Shot.name}; poll ct_shot render status until it reports OK";
+            StartCoroutine(RenderRoutine(evaluator, options, warning));
+            return $"ACCEPTED: rendering {evaluator.Shot.name}; poll ct_shot render status until it reports OK" + (warning != null ? "; WARNING: " + warning : "");
+        }
+
+        /// <summary>
+        /// Refuses a shot whose area is not loaded, checked once before the first frame. With --allow-unloaded it logs the
+        /// problem instead and returns it for the render log.
+        /// </summary>
+        private static string? AreaWarning(ShotEvaluator evaluator, RenderOptions options)
+        {
+            if (LoadedArea.Find(evaluator) is not LoadedArea.Failure unloaded) return null;
+            string message = $"{evaluator.Shot.name}: {unloaded.Message}";
+            string fix = ReplaySession.Active ? "move the shot's camera inside the recorded area" : "move the live player to the set";
+            if (!options.AllowUnloaded) throw new InvalidOperationException(message + $". No frames were written; {fix}, or pass --allow-unloaded to render anyway");
+            cameraToolsPlugin.TemplateLogger.LogWarning("[Shots] Rendering with --allow-unloaded: " + message);
+            return message;
         }
 
         internal string RenderAll(string folder, RenderOptions options)
@@ -689,7 +718,12 @@ namespace cameraTools.Replay.Shots
             List<string> files = System.IO.Directory.GetFiles(directory, "*.json")
                 .Where(file => !reports.Any(file.EndsWith) && !IsIntentFile(file)).OrderBy(file => file).ToList();
             if (files.Count == 0) throw new ArgumentException($"No shot files in {directory}");
-            foreach (string file in files) Evaluator(file);
+            // Refuse the whole folder before queuing any shot; with --allow-unloaded each shot logs its warning when it starts.
+            foreach (string file in files)
+            {
+                ShotEvaluator evaluator = Evaluator(file);
+                if (!options.AllowUnloaded) AreaWarning(evaluator, options);
+            }
             foreach (string file in files.Skip(_rendering ? 0 : 1)) _queue.Enqueue((file, options));
             if (!_rendering) Render(files[0], options);
             return $"ACCEPTED: rendering {files.Count} shots; poll ct_shot render status until queue=0 and it reports OK";
@@ -714,7 +748,7 @@ namespace cameraTools.Replay.Shots
             return "OK: cancelling; poll ct_shot render status";
         }
 
-        private IEnumerator RenderRoutine(ShotEvaluator evaluator, RenderOptions options)
+        private IEnumerator RenderRoutine(ShotEvaluator evaluator, RenderOptions options, string? warning)
         {
             Stopwatch clock = Stopwatch.StartNew();
             ShotFile shot = evaluator.Shot;
@@ -821,7 +855,8 @@ namespace cameraTools.Replay.Shots
                     {
                         ["shot"] = shot, ["shotFile"] = _shotPath, ["aspect"] = Math.Round(Screen.width / (float)Mathf.Max(1, Screen.height), 4), ["fps"] = options.Fps, ["supersample"] = options.Supersample, ["width"] = Screen.width * options.Supersample, ["height"] = Screen.height * options.Supersample,
                         ["frames"] = index, ["outputSeconds"] = Math.Round(index * step, 4), ["audio"] = audio.Count > 0 ? Path.GetFileName(wav) : audioMethod,
-                        ["audioMethod"] = audioMethod, ["renderSeconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2), ["cancelled"] = _cancel, ["frameLog"] = frameLog
+                        ["audioMethod"] = audioMethod, ["renderSeconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2), ["cancelled"] = _cancel,
+                        ["warnings"] = warning != null ? new List<string> { warning } : new List<string>(), ["frameLog"] = frameLog
                     }, Formatting.Indented));
                     if (options.Video && !_cancel)
                     {
@@ -832,7 +867,7 @@ namespace cameraTools.Replay.Shots
                         // Frames take several megabytes each; the encoded video replaces them unless asked to keep them.
                         if (error.Length == 0 && !options.KeepFrames) System.IO.Directory.Delete(frames, true);
                     }
-                    _jobResult = (_cancel ? "cancelled " : "rendered ") + $"{shot.name}: {index} frames at {options.Fps} fps in {clock.Elapsed.TotalSeconds:F0}s folder={root} audio={audioMethod}" + (error.Length > 0 ? " error=" + error : "");
+                    _jobResult = (_cancel ? "cancelled " : "rendered ") + $"{shot.name}: {index} frames at {options.Fps} fps in {clock.Elapsed.TotalSeconds:F0}s folder={root} audio={audioMethod}" + (error.Length > 0 ? " error=" + error : "") + (warning != null ? " warning=" + warning : "");
                 }
                 else _jobResult = $"render {shot.name} failed: {error}";
                 if (Screen.width != originalWidth || Screen.height != originalHeight)

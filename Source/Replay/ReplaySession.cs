@@ -103,6 +103,9 @@ namespace cameraTools.Replay
             catch (System.IO.IOException error) { cameraToolsPlugin.TemplateLogger.LogWarning("[ReplaySession] Could not remove " + folder + ": " + error.Message); }
         }
 
+        /// <summary>Whether the recording holds a terrain patch for a point's zone; elsewhere the session shows no near ground.</summary>
+        internal static bool HasTerrain(Vector3 point) => _terrain.ContainsKey(ZoneSystem.GetZone(point));
+
         private static Vector3 StartPosition => Replay!.Info.StartPosition;
 
         private static void OnPlayerSpawned(Player player)
