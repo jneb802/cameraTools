@@ -10,7 +10,7 @@ namespace cameraTools.Replay.Shots
     internal static class ShotCommands
     {
         internal const string ShotUsage = "ct_shot play <file> [from] | stop | status | check <file> [aspect] [--pixels [rate]] | preview <file> [times...|count N] [--strip N] [--size WxH] [--overlays] | solve <intent> [--no-pixels] [--keep N] | measure <render> | " +
-            "render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] | render status | render cancel | render-all <folder> [options] | new <name> | key [time] | save [name]";
+            "render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] | render status | render cancel | render-all <folder> [options] | new <name> | key [time] | save [name]";
 
         internal static void Register()
         {
@@ -177,6 +177,7 @@ namespace cameraTools.Replay.Shots
                     case "--no-audio": options.Audio = false; break;
                     case "--overlays": options.Overlays = true; break;
                     case "--fps-cap": options.FpsCap = (int)CommandText.Number(CommandText.Arg(args, ++index, "--fps-cap N"), 5, 1000, "Frame rate cap"); break;
+                    case "--allow-unloaded": options.AllowUnloaded = true; break;
                     case "--size": (options.Width, options.Height) = Size(CommandText.Arg(args, ++index, "--size WxH")); break;
                     default: throw new ArgumentException($"Unknown render option {args[index]}");
                 }
