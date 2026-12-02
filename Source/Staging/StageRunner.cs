@@ -267,6 +267,10 @@ namespace cameraTools.Staging
                         Equip(actor, action.Item);
                         ActionFinished(action);
                         break;
+                    case "unequip":
+                        Unequip(actor, action.Item);
+                        ActionFinished(action);
+                        break;
                     default:
                         actor.Begin(action);
                         break;
@@ -424,8 +428,33 @@ namespace cameraTools.Staging
         private static void Equip(StagedActor actor, string item)
         {
             if (actor.Character is not Humanoid humanoid) throw new InvalidOperationException($"{actor.Id} cannot hold items");
-            ItemDrop.ItemData found = StagedActor.FindWeapon(humanoid, item) ?? throw new ArgumentException($"{actor.Id} has no {item} in its inventory");
+            ItemDrop.ItemData? found = StagedActor.FindWeapon(humanoid, item);
+            if (found == null && humanoid is not Player)
+            {
+                // A creature carries only its default items: give it the item first, so a staged creature can hold
+                // a prop such as a lantern or torch.
+                GameObject prefab = FindPrefab(item);
+                ItemDrop drop = prefab.GetComponent<ItemDrop>() ?? throw new ArgumentException($"'{item}' is not an item");
+                ItemDrop.ItemData given = drop.m_itemData.Clone();
+                given.m_dropPrefab = prefab;
+                given.m_stack = 1;
+                if (!humanoid.GetInventory().AddItem(given)) throw new InvalidOperationException($"{actor.Id} has no room for {item}");
+                found = StagedActor.FindWeapon(humanoid, item);
+            }
+            if (found == null) throw new ArgumentException($"{actor.Id} has no {item} in its inventory");
             if (!humanoid.IsItemEquiped(found)) humanoid.EquipItem(found);
+        }
+
+        private static void Unequip(StagedActor actor, string item)
+        {
+            if (actor.Character is not Humanoid humanoid) throw new InvalidOperationException($"{actor.Id} cannot hold items");
+            if (string.Equals(item, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                humanoid.UnequipAllItems();
+                return;
+            }
+            ItemDrop.ItemData found = StagedActor.FindWeapon(humanoid, item) ?? throw new ArgumentException($"{actor.Id} has no {item} in its inventory");
+            if (humanoid.IsItemEquiped(found)) humanoid.UnequipItem(found, triggerEquipEffects: false);
         }
 
         // ---- log and highlights ----
