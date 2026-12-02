@@ -13,13 +13,14 @@ namespace cameraTools.Replay
         public string RecordingName { get; private set; } = "";
         private string _stopReason = "";
         private Task? _saveTask;
+        private string _savedFlyStatus = "";
         private string _saveSummary = "";
         public bool IsSaving => _saveTask != null;
         public string State => IsSaving ? "saving" : IsRecording ? "recording" : "idle";
         /// <summary>One line an agent can parse: state is idle, recording or saving.</summary>
-        public string StatusLine => IsSaving ? $"state=saving name={RecordingName}" : IsRecording
-            ? $"state=recording name={RecordingName} rate={SampleRate} seconds={Time.time - _recordStartTime:F1} estimatedMiB={_estimatedBytes / (1024f * 1024f):F1} budgetMiB={cameraToolsPlugin.ReplayMemoryBudgetMiB.Value} maximumSeconds=600"
-            : $"state=idle last={(RecordingName.Length > 0 ? RecordingName : "none")} result=\"{_stopReason.Trim()}\"";
+        public string StatusLine => IsSaving ? $"state=saving name={RecordingName} {_savedFlyStatus}" : IsRecording
+            ? $"state=recording name={RecordingName} rate={SampleRate} seconds={Time.time - _recordStartTime:F1} estimatedMiB={_estimatedBytes / (1024f * 1024f):F1} budgetMiB={cameraToolsPlugin.ReplayMemoryBudgetMiB.Value} maximumSeconds=600 {_currentReplay!.Info.FlyStatus}"
+            : $"state=idle last={(RecordingName.Length > 0 ? RecordingName : "none")} result=\"{_stopReason.Trim()}\" {_savedFlyStatus}".TrimEnd();
 
         private const int ZdoSalt = 438569;
 
@@ -69,9 +70,13 @@ namespace cameraTools.Replay
         /// <summary>Samples per second of the take in progress or the next one.</summary>
         public int SampleRate { get; private set; } = 30;
 
-        public bool StartRecording(string? name = null, int? rate = null)
+        public bool StartRecording(string? name = null, int? rate = null) =>
+            StartRecording(name, rate, false, out _);
+
+        internal bool StartRecording(string? name, int? rate, bool allowFly, out string error)
         {
             CompleteSave();
+            error = "Recording needs a loaded world with no replay or save running.";
             if (IsSaving) return false;
             if (IsRecording)
             {
@@ -89,6 +94,14 @@ namespace cameraTools.Replay
             if (ZNetScene.instance == null || Player.m_localPlayer == null)
             {
                 cameraToolsPlugin.TemplateLogger.LogWarning("Cannot record without a loaded world!");
+                return false;
+            }
+
+            bool flying = Player.m_localPlayer.IsDebugFlying();
+            if (flying && !allowFly)
+            {
+                error = "Player is in debug fly mode. Turn it off (fly) or pass --allowfly.";
+                cameraToolsPlugin.TemplateLogger.LogWarning(error);
                 return false;
             }
 
@@ -110,6 +123,8 @@ namespace cameraTools.Replay
             _stopReason = "";
 
             _currentReplay.Info = CreateInfo(RecordingName);
+            _currentReplay.Info.AllowFly = allowFly;
+            _currentReplay.Info.FlyDuringTake = flying;
             _scene = new SceneRecorder(_currentReplay);
             _thumbnailPending = true;
             _actors.Clear();
@@ -144,12 +159,13 @@ namespace cameraTools.Replay
 
             var path = System.IO.Path.Combine(ReplayFileIO.GetReplayDirectory(), RecordingName + ".valreplay");
             ReplayFile completed = _currentReplay;
+            _savedFlyStatus = completed.Info.FlyStatus;
             _currentReplay = null;
             _pendingTriggers.Clear();
             _scene = null;
             _bones.Clear();
             _actors.Clear();
-            _saveSummary = $"Recording saved: {RecordingName}.valreplay ({completed.Frames.Count} frames, {completed.Duration:F1}s, {completed.Scene.Count} world objects, {completed.Terrain.Count} zones, {completed.Structures.Count} mod structures, {completed.Effects.Count} effects, {completed.Sounds.Count} sounds, {completed.Deaths.Count} deaths, {completed.Attacks.Count} attacks, {completed.Damage.Count} damage samples, {completed.Hits.Count} hits, {completed.SampleRate} samples per second)";
+            _saveSummary = $"Recording saved: {RecordingName}.valreplay ({completed.Frames.Count} frames, {completed.Duration:F1}s, {completed.Scene.Count} world objects, {completed.Terrain.Count} zones, {completed.Structures.Count} mod structures, {completed.Effects.Count} effects, {completed.Sounds.Count} sounds, {completed.Deaths.Count} deaths, {completed.Attacks.Count} attacks, {completed.Damage.Count} damage samples, {completed.Hits.Count} hits, {completed.SampleRate} samples per second) {_savedFlyStatus}";
             // Sizes, sun angles and highlights come from loaded game data, so they are read here on the main thread.
             DigestContext digest = DigestContext.Capture(completed, path);
             // Samples contain copied structs and strings, not live Unity objects.
@@ -224,6 +240,9 @@ namespace cameraTools.Replay
                 MessageHud.instance?.ShowMessage(MessageHud.MessageType.Center, "Saving replay: " + _stopReason);
                 StopRecording(); return;
             }
+
+            if (Player.m_localPlayer != null && Player.m_localPlayer.IsDebugFlying())
+                _currentReplay.Info.FlyDuringTake = true;
 
             var frame = new ReplayFrame
             {

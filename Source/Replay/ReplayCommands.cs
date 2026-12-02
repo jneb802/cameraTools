@@ -11,8 +11,8 @@ namespace cameraTools.Replay
 {
     public static class ReplayCommands
     {
-        internal const string ReplayUsage = "ct_replay state|status|media|structures|targets|where <user:id>|map [time|from-to] [sizeMeters] [pixels]|scene-export [margin]|digest [rate]|tag [label]|tags|untag <id>|events [death|attack|damage|hit] [user:id]|target [user:id]|find [user:id]|view [user:id] <aim|attach|front|third|projectile>|detach|recorded [on|off|status]|follow <user:id> <x> <y> <z> [local]|pause|play|seek <seconds>|speed <0.1-4>|music [index]|volume <0-1>|ui [show|hide|toggle|status]|effects [list|hidden|hide <names>|show <names|all>]|structure add <name> <x> <y> <z> [yaw] [--save]|exit";
-        internal const string RecordUsage = "record [name] | record start [name] [--rate 30|60] | record stop | record status";
+        internal const string ReplayUsage = "ct_replay record|state|status|media|structures|targets|where <user:id>|map [time|from-to] [sizeMeters] [pixels]|scene-export [margin]|digest [rate]|tag [label]|tags|untag <id>|events [death|attack|damage|hit] [user:id]|target [user:id]|find [user:id]|view [user:id] <aim|attach|front|third|projectile>|detach|recorded [on|off|status]|follow <user:id> <x> <y> <z> [local]|pause|play|seek <seconds>|speed <0.1-4>|music [index]|volume <0-1>|ui [show|hide|toggle|status]|effects [list|hidden|hide <names>|show <names|all>]|structure add <name> <x> <y> <z> [yaw] [--save]|exit";
+        internal const string RecordUsage = "record [name] | record start [name] [--rate 30|60] [--allowfly] | record stop | record status";
         internal const string FileUsage = "replay <file> | replay list | replay info <file> | replay events <file> | replay digest <file> [rate] | replay downsample <file> <new name> | replay folder | replay browser <open|close|status> | replay exit";
 
         /// <summary>ct_replay effects hidden|hide|show: works in any game state; list needs an open replay.</summary>
@@ -89,6 +89,7 @@ namespace cameraTools.Replay
                 {
                     string action = args.Length > 1 ? args[1].ToLowerInvariant() : "status";
                     // These answer in any game state, so an agent can wait for a session to finish loading.
+                    if (action == "record") { RunRecord(args, 2); return; }
                     if (action == "state") { args.Context.AddString("OK: " + State()); return; }
                     if (action == "effects" && args.Length > 2 && args[2].ToLowerInvariant() != "list")
                     {
@@ -205,7 +206,7 @@ namespace cameraTools.Replay
                 }
                 catch (Exception error) { args.Context.AddString(CommandText.Error(error)); }
             });
-            new Terminal.ConsoleCommand("record", "Recording: " + RecordUsage, RunRecord, optionsFetcher: () => new List<string> { "start", "stop", "status" });
+            new Terminal.ConsoleCommand("record", "Recording: " + RecordUsage, args => RunRecord(args, 1), optionsFetcher: () => new List<string> { "start", "stop", "status" });
             new Terminal.ConsoleCommand(
                 "replay",
                 "Replay: replay <file> (from the main menu: opens it on its own; in a world: plays it over the world) | replay list | replay info <file> | replay events <file> (writes <file>.events.json) | replay folder | replay browser <open|close|status> | replay exit",
@@ -333,10 +334,10 @@ namespace cameraTools.Replay
         private static float Coordinate(Terminal.ConsoleEventArgs args, int index) =>
             CommandText.Number(CommandText.Arg(args, index, "ct_replay follow <user:id> <x> <y> <z> [local]"), -100000f, 100000f, "Offset");
 
-        private static void RunRecord(Terminal.ConsoleEventArgs args)
+        private static void RunRecord(Terminal.ConsoleEventArgs args, int firstArgument)
         {
             ReplayRecorder recorder = ReplayRecorder.Instance;
-            string action = args.Length >= 2 ? args[1].ToLowerInvariant() : "toggle";
+            string action = args.Length > firstArgument ? args[firstArgument].ToLowerInvariant() : "toggle";
             if (action == "status") { args.Context.AddString("OK: " + recorder.StatusLine); return; }
             bool stop = action == "stop" || (action == "toggle" && ReplayRecorder.IsRecording);
             if (stop)
@@ -348,7 +349,7 @@ namespace cameraTools.Replay
             }
             if (ReplayRecorder.IsRecording) { args.Context.AddString("ERROR: unavailable: Already recording. " + recorder.StatusLine); return; }
             // "record <name>" and "record start [name] [--rate 30|60]" both start a take.
-            List<string> words = args.Args.Skip(1).ToList();
+            List<string> words = args.Args.Skip(firstArgument).ToList();
             int? rate = null;
             int rateIndex = words.FindIndex(word => word == "--rate");
             if (rateIndex >= 0)
@@ -357,10 +358,11 @@ namespace cameraTools.Replay
                 rate = int.Parse(words[rateIndex + 1], CultureInfo.InvariantCulture);
                 words.RemoveRange(rateIndex, 2);
             }
+            bool allowFly = words.Remove("--allowfly");
             string? name = action == "start" ? (words.Count >= 2 ? words[1] : null) : action == "toggle" ? null : words.Count >= 1 ? words[0] : null;
             if (name != null && name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { args.Context.AddString($"ERROR: invalid-argument: '{name}' is not a valid file name"); return; }
-            if (recorder.StartRecording(name, rate)) args.Context.AddString("OK: " + recorder.StatusLine);
-            else args.Context.AddString("ERROR: unavailable: Recording needs a loaded world with no replay or save running. " + recorder.StatusLine);
+            if (recorder.StartRecording(name, rate, allowFly, out string error)) args.Context.AddString("OK: " + recorder.StatusLine);
+            else args.Context.AddString("ERROR: unavailable: " + error);
         }
 
         private static void RunReplay(Terminal.ConsoleEventArgs args)
@@ -468,6 +470,7 @@ namespace cameraTools.Replay
             ReplayBrowser.CompareMods(info, missing, changed);
             yield return $"OK: name={Path.GetFileNameWithoutExtension(path)} bytes={new FileInfo(path).Length} duration={info.Duration.ToString("F1", CultureInfo.InvariantCulture)} " +
                 $"created={DateTimeOffset.FromUnixTimeSeconds(info.CreatedUnix).UtcDateTime:yyyy-MM-ddTHH:mm:ssZ} opensAlone={info.CanLoadAlone}";
+            if (info.AllowFly.HasValue) yield return info.FlyStatus;
             if (!info.CanLoadAlone) { yield return "needsWorld=true: play it with 'replay <file>' inside its own world"; yield break; }
             yield return $"world=\"{info.WorldName}\" seed={info.SeedName} zones={info.Zones} worldObjects={info.SceneObjects} actors={info.Actors}";
             yield return $"gameVersion={info.GameVersion} currentGameVersion={(global::Version.GetVersionString())}";
