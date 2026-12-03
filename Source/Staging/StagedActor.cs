@@ -21,6 +21,7 @@ namespace cameraTools.Staging
         private const float ToArrive = 0.35f;
         private const float AttackStartTimeout = 3f;
         private const float FaceTimeout = 2f;
+        private const float FaceTolerance = 1f;
 
         private static readonly Dictionary<BaseAI, StagedActor> ByAI = new();
 
@@ -321,7 +322,10 @@ namespace cameraTools.Staging
                     if (_look is Vector3 face)
                     {
                         player.SetLookDir(face);
-                        player.FaceLookDirection();
+                        // Turn at the character's turn speed, as the game turns a walking player; a snap shows as a jump in the replay.
+                        Quaternion target = Quaternion.LookRotation(face);
+                        player.transform.rotation = Quaternion.RotateTowards(player.transform.rotation, target, player.m_turnSpeed * Time.fixedDeltaTime);
+                        if (Quaternion.Angle(player.transform.rotation, target) > FaceTolerance && Time.time < _deadline) break;
                     }
                     Finish("facing", _look);
                     break;
