@@ -19,6 +19,7 @@ namespace cameraTools.Staging
         private const float MaxSlope = 32f;
         private const float MaxWater = 0.4f;
         private const float WallAhead = 2.5f;
+        private const float RoomLift = 1f;
         private static readonly int ObstacleMask = LayerMask.GetMask("piece", "static_solid", "Default", "Default_small", "vehicle");
         private static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
 
@@ -101,10 +102,13 @@ namespace cameraTools.Staging
             return route;
         }
 
-        /// <summary>The ground height at a point; reports water deeper than the actor can walk in.</summary>
+        /// <summary>The ground height at a point; reports water deeper than the actor can walk in. In a room far from the
+        /// terrain (a dungeon), the floor under the point, not the room's roof.</summary>
         private static float? Ground(Vector3 at, string actor, string action, List<string> issues)
         {
-            Vector3 top = new(at.x, at.y + 50f, at.z);
+            // In a dungeon the ray starts just above the route (its ceilings can be 3 m low); outside, high above the terrain.
+            bool room = StageFloor.PlayerAwayFromTerrain(out _);
+            Vector3 top = new(at.x, at.y + (room ? RoomLift : 50f), at.z);
             if (!Physics.Raycast(top, Vector3.down, out RaycastHit hit, 120f, Framing.SolidMask, QueryTriggerInteraction.Ignore)) return null;
             float water = Floating.GetLiquidLevel(hit.point);
             if (water - hit.point.y > MaxWater)
