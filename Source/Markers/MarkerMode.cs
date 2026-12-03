@@ -65,8 +65,7 @@ namespace cameraTools.Markers
         public static void Return()
         {
             PathPlayer.Stop();
-            CreativeZoneCameraController.StopMove();
-            CreativeZoneCameraController.StopOrbit();
+            CreativeZoneCameraController.StopRig();
             if (GameCamera.InFreeFly())
             {
                 CreativeZoneCameraController.SetFreeFly(false);

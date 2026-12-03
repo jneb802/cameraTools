@@ -126,8 +126,7 @@ namespace cameraTools.Markers
             p._playing = true;
 
             MarkerCamera.Sent($"path \"{marker.label}\"");
-            CreativeZoneCameraController.StopMove();
-            CreativeZoneCameraController.StopOrbit();
+            CreativeZoneCameraController.StopRig();
             CreativeZoneCameraController.SetFreeFly(true);
             p.Apply(0f);
         }

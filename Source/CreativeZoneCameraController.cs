@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
 using System.IO;
@@ -16,23 +17,12 @@ namespace cameraTools
         private static bool _commandsRegistered;
         private static CreativeZoneCameraController? _instance;
 
-        private bool _orbiting;
-        private Vector3 _orbitOrigin;
-        private float _orbitRadius;
-        private float _orbitHeight;
-        private float _orbitStartAngle;
-        private float _orbitDegrees;
-        private float _orbitDuration;
-        private float _orbitElapsed;
-
-        private bool _moving;
-        private Vector3 _moveStart;
-        private Vector3 _moveEnd;
-        private Vector3 _moveLook;
-        private bool _moveLookForward;
-        private MoveEase _moveEase;
-        private float _moveDuration;
-        private float _moveElapsed;
+        // Live rigs (ct_rig): each runs for its seconds from its start, timed from when the run began.
+        private readonly List<RigSpec> _rigs = new();
+        private float _rigClock;
+        private int _rigIndex = -1;
+        private Vector3 _rigStartPosition;
+        private float _rigStartYaw;
 
         public enum MoveEase
         {
@@ -42,9 +32,8 @@ namespace cameraTools
             EaseOut
         }
 
-        public static bool IsOrbiting => _instance != null && _instance._orbiting;
-
-        public static bool IsMoving => _instance != null && _instance._moving;
+        /// <summary>True while ct_rig moves the camera.</summary>
+        public static bool IsRigRunning => _instance != null && _instance._rigs.Count > 0;
 
         private void Awake()
         {
@@ -61,87 +50,71 @@ namespace cameraTools
 
         private void LateUpdate()
         {
-            if (_orbiting)
-            {
-                UpdateOrbit();
-            }
-            else if (_moving)
-            {
-                UpdateMove();
-            }
+            if (_rigs.Count > 0) UpdateRig();
         }
 
-        private void UpdateOrbit()
+        private void UpdateRig()
         {
             GameCamera camera = GameCamera.instance;
-            if (camera == null)
+            if (camera == null) { StopRig(); return; }
+            _rigClock += Time.deltaTime;
+            int index = _rigs.FindLastIndex(r => r.At <= _rigClock);
+            if (index < 0) return;
+            RigSpec rig = _rigs[index];
+            float end = rig.Seconds is float seconds ? rig.At + seconds : index + 1 < _rigs.Count ? _rigs[index + 1].At : rig.At + 10f;
+            if (_rigClock > end && index == _rigs.Count - 1) { StopRig(); return; }
+            (Vector3 subject, float yaw, float height) = LiveSubject(rig);
+            if (index != _rigIndex)
             {
-                _orbiting = false;
-                return;
+                _rigIndex = index;
+                _rigStartPosition = subject;
+                _rigStartYaw = yaw;
             }
-
-            _orbitElapsed += Time.deltaTime;
-            float t = _orbitDuration <= 0f ? 1f : Mathf.Clamp01(_orbitElapsed / _orbitDuration);
-            float angle = (_orbitStartAngle + _orbitDegrees * t) * Mathf.Deg2Rad;
-            Vector3 position = _orbitOrigin + new Vector3(
-                Mathf.Sin(angle) * _orbitRadius,
-                _orbitHeight,
-                Mathf.Cos(angle) * _orbitRadius);
-
-            Quaternion rotation = Quaternion.LookRotation((_orbitOrigin - position).normalized, Vector3.up);
+            (Vector3 position, Vector3 look, float roll) = rig.Pose((_rigClock - rig.At) / (end - rig.At), subject, height, _rigStartPosition, _rigStartYaw, yaw);
+            if (rig.Fov is float fov) camera.m_fov = fov;
+            Vector3 direction = look - position;
+            Quaternion rotation = Quaternion.LookRotation(direction.sqrMagnitude > 1e-4f ? direction.normalized : camera.transform.forward, Vector3.up) * Quaternion.Euler(0f, 0f, roll);
             ApplyFreeFlyTransform(camera, position, rotation);
-
-            if (t >= 1f)
-            {
-                _orbiting = false;
-            }
         }
 
-        private void UpdateMove()
+        /// <summary>The live subject of a rig: "player", a ct_stage actor id or a point.</summary>
+        private static (Vector3 Position, float Yaw, float Height) LiveSubject(RigSpec rig)
         {
-            GameCamera camera = GameCamera.instance;
-            if (camera == null)
-            {
-                _moving = false;
-                return;
-            }
+            if (rig.TargetPoint is Vector3 point) return (point, 0f, 0f);
+            Character character = Staging.StageRunner.FindActorCharacter(rig.Target)
+                                  ?? throw new InvalidOperationException($"No live actor '{rig.Target}'; use player or a ct_stage actor id");
+            Vector3 feet = character.transform.position;
+            return (feet, character.transform.eulerAngles.y, Mathf.Max(0.5f, 2f * (character.GetCenterPoint().y - feet.y)));
+        }
 
-            _moveElapsed += Time.deltaTime;
-            float t = _moveDuration <= 0f ? 1f : Mathf.Clamp01(_moveElapsed / _moveDuration);
-            float eased = ApplyEase(t, _moveEase);
-            Vector3 position = Vector3.LerpUnclamped(_moveStart, _moveEnd, eased);
+        /// <summary>Starts rigs on the live camera; their "at" times count from now.</summary>
+        internal static void StartRigs(IEnumerable<RigSpec> rigs)
+        {
+            if (GameCamera.instance == null) throw new InvalidOperationException("GameCamera is not ready.");
+            if (_instance == null) throw new InvalidOperationException("CreativeZoneCameraController is not ready.");
+            List<RigSpec> list = rigs.OrderBy(r => r.At).ToList();
+            if (list.Count == 0) throw new ArgumentException("No rigs to run");
+            foreach (RigSpec rig in list) LiveSubject(rig);
+            PathPlayer.Stop();
+            SetFreeFly(true);
+            _instance._rigs.Clear();
+            _instance._rigs.AddRange(list);
+            _instance._rigClock = 0f;
+            _instance._rigIndex = -1;
+        }
 
-            Vector3 lookDirection = _moveLookForward ? _moveEnd - _moveStart : _moveLook - position;
-            Quaternion rotation;
-            if (lookDirection.sqrMagnitude <= 0.0001f)
-            {
-                rotation = camera.transform.rotation;
-            }
-            else
-            {
-                // Near-vertical look directions make yaw arbitrary with a world-up hint,
-                // which flips the camera when passing over the target. Use the travel
-                // direction to keep yaw locked to the flight path instead.
-                Vector3 lookHorizontal = Horizontal(lookDirection);
-                Vector3 up = Vector3.up;
-                if (lookHorizontal.sqrMagnitude < 0.01f)
-                {
-                    Vector3 travelHorizontal = Horizontal(_moveEnd - _moveStart);
-                    if (travelHorizontal.sqrMagnitude > 0.0001f)
-                    {
-                        up = travelHorizontal.normalized;
-                    }
-                }
+        public static void StopRig()
+        {
+            if (_instance == null) return;
+            _instance._rigs.Clear();
+            _instance._rigIndex = -1;
+        }
 
-                rotation = Quaternion.LookRotation(lookDirection.normalized, up);
-            }
-
-            ApplyFreeFlyTransform(camera, position, rotation);
-
-            if (t >= 1f)
-            {
-                _moving = false;
-            }
+        public static string RigStatus()
+        {
+            if (!IsRigRunning) return "rig=none";
+            RigSpec current = _instance!._rigs[Mathf.Max(0, _instance._rigIndex)];
+            return $"{current.Describe()} clock={_instance._rigClock.ToString("F2", Invariant)} rigs={_instance._rigs.Count}";
         }
 
         private static Vector3 Horizontal(Vector3 value) => new(value.x, 0f, value.z);
@@ -231,101 +204,12 @@ namespace cameraTools
             // One line: valheimCLI passes on only the first line of a reply.
             return string.Join(" ", new[]
             {
-                $"freefly={GameCamera.InFreeFly()} hudVisible={!(Hud.instance != null && Hud.instance.m_userHidden)} orbiting={IsOrbiting} moving={IsMoving}",
+                $"freefly={GameCamera.InFreeFly()} hudVisible={!(Hud.instance != null && Hud.instance.m_userHidden)} rig={IsRigRunning}",
                 $"origin={Format(origin)} camera={Format(position)}",
                 $"distance={distance:F2} horizontalDistance={horizontalDistance:F2}",
                 $"orbitAngle={NormalizeDegrees(orbitAngle):F2} targetYaw={NormalizeDegrees(targetYaw):F2} targetPitch={targetPitch:F2} aimError={aimError:F2}",
                 $"fov={camera.m_camera.fieldOfView:F2} roll={NormalizeSignedAngle(camera.transform.eulerAngles.z):F2} yaw={NormalizeDegrees(camera.transform.eulerAngles.y):F2} pitch={NormalizeSignedAngle(camera.transform.eulerAngles.x):F2}"
             });
-        }
-
-        public static void StartOrbit(Vector3 origin, float duration, float degrees)
-        {
-            GameCamera camera = GameCamera.instance;
-            if (camera == null)
-            {
-                throw new InvalidOperationException("GameCamera is not ready.");
-            }
-
-            if (_instance == null)
-            {
-                throw new InvalidOperationException("CreativeZoneCameraController is not ready.");
-            }
-
-            Vector3 offset = camera.transform.position - origin;
-            Vector3 horizontal = Horizontal(offset);
-            if (horizontal.magnitude < 0.1f)
-            {
-                throw new InvalidOperationException("Move the camera away from the origin before starting an orbit.");
-            }
-
-            StopMove();
-            PathPlayer.Stop();
-            SetFreeFly(true);
-            _instance._orbitOrigin = origin;
-            _instance._orbitRadius = horizontal.magnitude;
-            _instance._orbitHeight = offset.y;
-            _instance._orbitStartAngle = Mathf.Atan2(offset.x, offset.z) * Mathf.Rad2Deg;
-            _instance._orbitDegrees = degrees;
-            _instance._orbitDuration = Mathf.Max(0.1f, duration);
-            _instance._orbitElapsed = 0f;
-            _instance._orbiting = true;
-        }
-
-        public static void StopOrbit()
-        {
-            if (_instance != null)
-            {
-                _instance._orbiting = false;
-            }
-        }
-
-        public static void StartMove(Vector3 start, Vector3 end, Vector3? lookAt, float duration, MoveEase ease)
-        {
-            GameCamera camera = GameCamera.instance;
-            if (camera == null)
-            {
-                throw new InvalidOperationException("GameCamera is not ready.");
-            }
-
-            if (_instance == null)
-            {
-                throw new InvalidOperationException("CreativeZoneCameraController is not ready.");
-            }
-
-            if ((end - start).sqrMagnitude < 0.001f)
-            {
-                throw new InvalidOperationException("Move start and end positions must differ.");
-            }
-
-            if (lookAt == null)
-            {
-                Vector3 horizontal = Horizontal(end - start);
-                if (horizontal.magnitude < 0.05f)
-                {
-                    throw new InvalidOperationException("Near-vertical moves need an explicit look target.");
-                }
-            }
-
-            StopOrbit();
-            PathPlayer.Stop();
-            SetFreeFly(true);
-            _instance._moveStart = start;
-            _instance._moveEnd = end;
-            _instance._moveLookForward = lookAt == null;
-            _instance._moveLook = lookAt ?? Vector3.zero;
-            _instance._moveEase = ease;
-            _instance._moveDuration = Mathf.Max(0.1f, duration);
-            _instance._moveElapsed = 0f;
-            _instance._moving = true;
-        }
-
-        public static void StopMove()
-        {
-            if (_instance != null)
-            {
-                _instance._moving = false;
-            }
         }
 
         public static void PlaceCamera(Vector3 position, Vector3 lookAt)
@@ -342,8 +226,7 @@ namespace cameraTools
                 throw new InvalidOperationException("Camera position and look target must differ.");
             }
 
-            StopOrbit();
-            StopMove();
+            StopRig();
             PathPlayer.Stop();
             SetFreeFly(true);
             Quaternion rotation = Quaternion.LookRotation(lookDirection.normalized, Vector3.up);
@@ -358,14 +241,8 @@ namespace cameraTools
                 return;
             }
 
-            _instance?.StopLocalMotion();
+            StopRig();
             ApplyFreeFlyTransform(camera, position, rotation);
-        }
-
-        private void StopLocalMotion()
-        {
-            _moving = false;
-            _orbiting = false;
         }
 
         private static void ApplyFreeFlyTransform(GameCamera camera, Vector3 position, Quaternion rotation)
@@ -421,43 +298,6 @@ namespace cameraTools
                 ParseFloat(args[startIndex]),
                 ParseFloat(args[startIndex + 1]),
                 ParseFloat(args[startIndex + 2]));
-        }
-
-        private static string RunMoveStart(Terminal.ConsoleEventArgs args)
-        {
-            if (args.Length < 9)
-            {
-                return "Usage: ct_move start <duration> <startX startY startZ> <endX endY endZ> [lookX lookY lookZ] [linear|ease|in|out]";
-            }
-
-            float duration = ParseFloat(args[2]);
-            Vector3 start = ParseOrigin(args, 3);
-            Vector3 end = ParseOrigin(args, 6);
-
-            int remaining = args.Length - 9;
-            Vector3? lookAt = null;
-            string easeText = "ease";
-            if (remaining >= 3)
-            {
-                lookAt = ParseOrigin(args, 9);
-                if (remaining >= 4)
-                {
-                    easeText = args[12].ToLowerInvariant();
-                }
-            }
-            else if (remaining == 1)
-            {
-                easeText = args[9].ToLowerInvariant();
-            }
-            else if (remaining == 2)
-            {
-                return "ERROR: look target needs three values: lookX lookY lookZ";
-            }
-
-            MoveEase ease = ParseEase(easeText);
-            StartMove(start, end, lookAt, duration, ease);
-            string lookText = lookAt.HasValue ? Format(lookAt.Value) : "forward";
-            return $"OK: move started duration={duration:F2} start={Format(start)} end={Format(end)} look={lookText} ease={easeText}";
         }
 
         internal static MoveEase ParseEase(string value)
@@ -637,61 +477,22 @@ namespace cameraTools
                 }
             });
 
-            _ = new Terminal.ConsoleCommand("ct_orbit", "Orbit the camera around origin. Usage: ct_orbit <start|stop|status> [duration] [degrees] [x y z]", args =>
+            _ = new Terminal.ConsoleCommand("ct_rig", "Live camera moves: ct_rig <" + string.Join("|", RigSpec.Kinds) + "> [key=value ...] | run <file> | stop | status", args =>
             {
                 try
                 {
                     string mode = args.Length >= 2 ? args[1].ToLowerInvariant() : "status";
-                    if (mode == "start")
+                    if (mode == "stop") StopRig();
+                    else if (mode == "run")
                     {
-                        float duration = args.Length >= 3 ? ParseFloat(args[2]) : 20f;
-                        float degrees = args.Length >= 4 ? ParseFloat(args[3]) : 360f;
-                        Vector3 origin = ParseOrigin(args, 4);
-                        StartOrbit(origin, duration, degrees);
-                        args.Context.AddString($"OK: orbit started duration={duration:F2} degrees={degrees:F2} origin={Format(origin)}");
+                        string name = CommandText.Arg(args, 2, "ct_rig run <file>");
+                        string path = System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "cameraTools", "rigs", name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name : name + ".json");
+                        if (!System.IO.File.Exists(path)) throw new ArgumentException($"No rig file {path}");
+                        StartRigs(Newtonsoft.Json.Linq.JArray.Parse(System.IO.File.ReadAllText(path)).OfType<Newtonsoft.Json.Linq.JObject>().Select(RigSpec.Parse));
                     }
-                    else if (mode == "stop")
-                    {
-                        StopOrbit();
-                        args.Context.AddString("OK: orbit stopped");
-                    }
-                    else if (mode == "status")
-                    {
-                        args.Context.AddString($"OK: orbiting={IsOrbiting}");
-                    }
-                    else
-                    {
-                        args.Context.AddString("Usage: ct_orbit <start|stop|status> [duration] [degrees] [x y z]");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    args.Context.AddString(CommandText.Error(ex));
-                }
-            });
-
-            _ = new Terminal.ConsoleCommand("ct_move", "Move the camera from A to B. Usage: ct_move <start|stop|status> [duration] [startX startY startZ endX endY endZ] [lookX lookY lookZ] [linear|ease|in|out]", args =>
-            {
-                try
-                {
-                    string mode = args.Length >= 2 ? args[1].ToLowerInvariant() : "status";
-                    if (mode == "start")
-                    {
-                        args.Context.AddString(RunMoveStart(args));
-                    }
-                    else if (mode == "stop")
-                    {
-                        StopMove();
-                        args.Context.AddString("OK: move stopped");
-                    }
-                    else if (mode == "status")
-                    {
-                        args.Context.AddString($"OK: moving={IsMoving}");
-                    }
-                    else
-                    {
-                        args.Context.AddString("Usage: ct_move <start|stop|status> [duration] [startX startY startZ endX endY endZ] [lookX lookY lookZ] [linear|ease|in|out]");
-                    }
+                    else if (Array.IndexOf(RigSpec.Kinds, mode) >= 0) StartRigs(new[] { RigSpec.Parse(mode, args.Args.Skip(2)) });
+                    else if (mode != "status") throw new ArgumentException("Usage: ct_rig <" + string.Join("|", RigSpec.Kinds) + "> [key=value ...] | run <file> | stop | status");
+                    args.Context.AddString("OK: " + RigStatus());
                 }
                 catch (Exception ex)
                 {

@@ -31,9 +31,10 @@ namespace cameraTools.Replay.Shots
                             return;
                         case "check":
                         {
-                            string path = ShotPlayer.Resolve(CommandText.Arg(args, 2, "ct_shot check <file> [aspect] [--pixels [rate]] [--pixels-debug]"));
+                            string path = ShotPlayer.Resolve(CommandText.Arg(args, 2, "ct_shot check <file> [aspect] [--pixels [rate]] [--pixels-debug] [--every-frame [fps]]"));
                             float aspect = Screen.width / (float)Mathf.Max(1, Screen.height);
                             float? rate = null;
+                            int? everyFrame = null;
                             bool debug = false;
                             for (int index = 3; index < args.Length; index++)
                             {
@@ -43,10 +44,15 @@ namespace cameraTools.Replay.Shots
                                     if (index + 1 < args.Length && !args[index + 1].StartsWith("--")) rate = CommandText.Number(args[++index], 0.5f, 60f, "Pixel samples a second");
                                 }
                                 else if (args[index] == "--pixels-debug") { debug = true; rate ??= 10f; }
+                                else if (args[index] == "--every-frame")
+                                {
+                                    everyFrame = 60;
+                                    if (index + 1 < args.Length && !args[index + 1].StartsWith("--")) everyFrame = (int)CommandText.Number(args[++index], 10f, 120f, "Frames a second");
+                                }
                                 else aspect = CommandText.Number(args[index], 0.2f, 5f, "Aspect");
                             }
                             if (rate.HasValue) { args.Context.AddString(shots.CheckPixels(path, aspect, rate.Value, debug)); return; }
-                            foreach (string line in shots.Check(path, aspect).Split('\n')) args.Context.AddString(line);
+                            foreach (string line in shots.Check(path, aspect, everyFrame).Split('\n')) args.Context.AddString(line);
                             return;
                         }
                         case "preview":

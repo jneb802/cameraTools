@@ -14,6 +14,7 @@ namespace cameraTools.Staging
         public static readonly string[] Reference =
         {
             "ct_stage run <scene> [record=<name>] [rate=30|60] - run BepInEx/config/cameraTools/scenes/<scene>.json: clear the area, place the actors, start each action on time (ACCEPTED; poll ct_stage status until state=idle).",
+            "ct_stage check <scene> - measure the scene without moving anyone: start places, and every 0.5 m of each walk route the ground slope, water and obstacles in the walking direction, and a wall where a route ends. pass=true when it found nothing.",
             "ct_stage stop - stop the scene (a recording it started is saved). ct_stage clear [radius] - remove staged creatures, free the player, and with a radius remove other creatures around the player.",
             "ct_stage status | log [lines] | list - scene state and every actor; what happened and when; the scene files.",
             "ct_stage room <id|clear|status|list> [move=true|false] [hide=true|false] [height=4500] - build a mod room (Valheim Endgame's rooms, such as uber_elder_rootbound) in this world 4,500 m up, move the player just inside it (the room's environment applies) and hide the player's model; clear removes it and returns the player. Actors can then be placed at room.boss, room.stand or room.origin. A scene file has \"room\": \"<id>\" or {id, move, hide, height}.",
@@ -56,6 +57,8 @@ namespace cameraTools.Staging
                 }
                 case "stop":
                     return "OK: " + Runner.Stop("stopped by command");
+                case "check":
+                    return StageCheck.Run(StageScene.Load(CommandText.Arg(args, 2, "ct_stage check <scene>")));
                 case "room":
                     return "OK: " + Room(args);
                 case "clear":

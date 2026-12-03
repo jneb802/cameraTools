@@ -61,6 +61,10 @@ namespace cameraTools.Replay
         private float _nextSample;
         private long _estimatedBytes;
         private readonly Dictionary<Animator, List<(string Path, Transform Bone)>> _bones = new();
+        // Culling modes changed while recording, restored when it stops. An Animator that culls off screen keeps its
+        // state machine but stops writing bones, so a creature the camera did not see would record a frozen pose while
+        // its position moved (it slides without walking).
+        private readonly Dictionary<Animator, AnimatorCullingMode> _culling = new();
 
         private void Awake()
         {
@@ -163,6 +167,7 @@ namespace cameraTools.Replay
             _currentReplay = null;
             _pendingTriggers.Clear();
             _scene = null;
+            RestoreCulling();
             _bones.Clear();
             _actors.Clear();
             _saveSummary = $"Recording saved: {RecordingName}.valreplay ({completed.Frames.Count} frames, {completed.Duration:F1}s, {completed.Scene.Count} world objects, {completed.Terrain.Count} zones, {completed.Structures.Count} mod structures, {completed.Effects.Count} effects, {completed.Sounds.Count} sounds, {completed.Deaths.Count} deaths, {completed.Attacks.Count} attacks, {completed.Damage.Count} damage samples, {completed.Hits.Count} hits, {completed.SampleRate} samples per second) {_savedFlyStatus}";
@@ -175,6 +180,13 @@ namespace cameraTools.Replay
                 ReplayEvents.WriteJson(ReplayEvents.JsonPath(path), ReplayEvents.Build(completed, null));
                 ReplayDigest.Write(ReplayDigest.JsonPath(path), completed, digest);
             });
+        }
+
+        private void RestoreCulling()
+        {
+            foreach (KeyValuePair<Animator, AnimatorCullingMode> pair in _culling)
+                if (pair.Key != null) pair.Key.cullingMode = pair.Value;
+            _culling.Clear();
         }
 
         private void CompleteSave(bool notify = true)
@@ -313,6 +325,12 @@ namespace cameraTools.Replay
                 {
                     if (!_bones.TryGetValue(animator, out List<(string Path, Transform Bone)> bones))
                     {
+                        foreach (Animator child in nview.GetComponentsInChildren<Animator>(true))
+                            if (child.cullingMode != AnimatorCullingMode.AlwaysAnimate && !_culling.ContainsKey(child))
+                            {
+                                _culling[child] = child.cullingMode;
+                                child.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                            }
                         bones = new List<(string, Transform)>();
                         HashSet<Transform> included = new HashSet<Transform>();
                         foreach (SkinnedMeshRenderer renderer in nview.GetComponentsInChildren<SkinnedMeshRenderer>())
