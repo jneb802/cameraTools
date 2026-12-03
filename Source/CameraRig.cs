@@ -155,28 +155,47 @@ namespace cameraTools
                     return (subject + Bearing(Angle) * Distance + Vector3.up * Mathf.Lerp(From, To, e), look, 0f);
                 case "fpv":
                 {
-                    List<Vector3> points = WorldFrame ? Points : Points.Select(p => startPosition + Quaternion.Euler(0f, startYaw, 0f) * p).ToList();
-                    Vector3 here = Spline(points, e);
-                    Vector3 ahead = Spline(points, Mathf.Min(1f, e + 0.04f));
-                    Vector3 behind = Spline(points, Mathf.Max(0f, e - 0.04f));
+                    // Keep all three samples in one local frame. Subtracting world positions
+                    // can turn millimetres of rounding into a large change in heading.
+                    Vector3 origin = Points[Mathf.Min((int)(e * (Points.Count - 1)), Points.Count - 2)];
+                    Vector3 here = Spline(Points, e, origin);
+                    Vector3 ahead = Spline(Points, Mathf.Min(1f, e + 0.04f), origin);
+                    Vector3 travel = ahead - here;
+                    float roll = 0f;
                     // Bank into turns like a drone: roll follows how fast the heading turns, at most 20 degrees.
-                    Vector3 inDir = new Vector3(here.x - behind.x, 0f, here.z - behind.z), outDir = new Vector3(ahead.x - here.x, 0f, ahead.z - here.z);
-                    float roll = inDir.sqrMagnitude > 1e-6f && outDir.sqrMagnitude > 1e-6f ? Mathf.Clamp(-Vector3.SignedAngle(inDir, outDir, Vector3.up) * 2f, -20f, 20f) : 0f;
-                    Vector3 target = LookAlongPath && (ahead - here).sqrMagnitude > 1e-6f ? here + (ahead - here).normalized * 10f : look;
-                    return (here, target, roll);
+                    if (Points.Count > 2)
+                    {
+                        Vector3 incoming = here - Spline(Points, Mathf.Max(0f, e - 0.04f), origin);
+                        Vector2 before = new(incoming.x, incoming.z);
+                        Vector2 after = new(travel.x, travel.z);
+                        if (before.sqrMagnitude > 1e-6f && after.sqrMagnitude > 1e-6f)
+                        {
+                            float turn = Mathf.Atan2(before.y * after.x - before.x * after.y, Vector2.Dot(before, after));
+                            roll = Mathf.Clamp(-turn * Mathf.Rad2Deg * 2f, -20f, 20f);
+                        }
+                    }
+                    Vector3 position = origin + here;
+                    if (!WorldFrame)
+                    {
+                        Quaternion yaw = Quaternion.Euler(0f, startYaw, 0f);
+                        position = startPosition + yaw * position;
+                        travel = yaw * travel;
+                    }
+                    Vector3 target = LookAlongPath && travel.sqrMagnitude > 1e-6f ? position + travel.normalized * 10f : look;
+                    return (position, target, roll);
                 }
             }
             throw new ArgumentException($"Rig '{Kind}' is unknown");
         }
 
         /// <summary>A Catmull-Rom curve through every point, u from 0 (first point) to 1 (last point).</summary>
-        private static Vector3 Spline(List<Vector3> points, float u)
+        private static Vector3 Spline(List<Vector3> points, float u, Vector3 origin)
         {
             int segments = points.Count - 1;
             float scaled = Mathf.Clamp01(u) * segments;
             int i = Mathf.Min(segments - 1, Mathf.FloorToInt(scaled));
             float t = scaled - i;
-            Vector3 P(int index) => points[Mathf.Clamp(index, 0, points.Count - 1)];
+            Vector3 P(int index) => points[Mathf.Clamp(index, 0, points.Count - 1)] - origin;
             Vector3 p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
             float t2 = t * t, t3 = t2 * t;
             return 0.5f * (2f * p1 + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
