@@ -353,6 +353,12 @@ namespace cameraTools.Staging
                 if (health > actor.Character.GetMaxHealth()) actor.Character.SetMaxHealth(health);
                 actor.Character.SetHealth(health);
             }
+            if (spec.Gear.Count > 0 && actor.Character is Humanoid wearer)
+            {
+                // The player keeps what earlier takes put on (a cape): wear only the scene's gear.
+                foreach (ItemDrop.ItemData worn in wearer.GetInventory().GetEquippedItems())
+                    if (!spec.Gear.Any(name => StagedActor.FindWeapon(wearer, name) == worn)) wearer.UnequipItem(worn, triggerEquipEffects: false);
+            }
             foreach (string item in spec.Gear) Give(actor, item);
             if (spec.Item.Length > 0) Equip(actor, spec.Item);
             if (spec.State == "sleep") actor.Sleep();
@@ -459,6 +465,8 @@ namespace cameraTools.Staging
                 if (!humanoid.GetInventory().AddItem(copy)) throw new InvalidOperationException($"{actor.Id} has no room for {prefabName}");
                 item = copy;
             }
+            // An item copied from a prefab has no durability, and the game does not equip a broken item.
+            item.m_durability = item.GetMaxDurability();
             if (item.IsEquipable() && !humanoid.IsItemEquiped(item)) humanoid.EquipItem(item, triggerEquipEffects: false);
         }
 
