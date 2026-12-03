@@ -137,6 +137,9 @@ namespace cameraTools.Replay
             _events = new ReplayEventRecorder(_currentReplay);
             _media = new ReplayMediaRecorder(_currentReplay, _events);
             _structures = new StructureRecorder(_currentReplay);
+            // Switch the characters already loaded now, so that the first sample is a live pose and not a culled one.
+            foreach (ZNetView nview in ZNetScene.instance.m_instances.Values)
+                if (nview != null && nview.GetComponent<Character>() != null) AlwaysAnimate(nview);
             cameraToolsPlugin.TemplateLogger.LogInfo($"Recording started: {RecordingName}");
             return true;
         }
@@ -180,6 +183,16 @@ namespace cameraTools.Replay
                 ReplayEvents.WriteJson(ReplayEvents.JsonPath(path), ReplayEvents.Build(completed, null));
                 ReplayDigest.Write(ReplayDigest.JsonPath(path), completed, digest);
             });
+        }
+
+        private void AlwaysAnimate(ZNetView nview)
+        {
+            foreach (Animator child in nview.GetComponentsInChildren<Animator>(true))
+                if (child.cullingMode != AnimatorCullingMode.AlwaysAnimate && !_culling.ContainsKey(child))
+                {
+                    _culling[child] = child.cullingMode;
+                    child.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                }
         }
 
         private void RestoreCulling()
@@ -325,12 +338,7 @@ namespace cameraTools.Replay
                 {
                     if (!_bones.TryGetValue(animator, out List<(string Path, Transform Bone)> bones))
                     {
-                        foreach (Animator child in nview.GetComponentsInChildren<Animator>(true))
-                            if (child.cullingMode != AnimatorCullingMode.AlwaysAnimate && !_culling.ContainsKey(child))
-                            {
-                                _culling[child] = child.cullingMode;
-                                child.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                            }
+                        AlwaysAnimate(nview);
                         bones = new List<(string, Transform)>();
                         HashSet<Transform> included = new HashSet<Transform>();
                         foreach (SkinnedMeshRenderer renderer in nview.GetComponentsInChildren<SkinnedMeshRenderer>())

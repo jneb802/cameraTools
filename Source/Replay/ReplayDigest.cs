@@ -101,6 +101,7 @@ namespace cameraTools.Replay
             if (recorder != default) involved.Add(recorder);
             Bounds area = tracks.FightArea(involved);
 
+            Dictionary<(long, uint), float> frozenPose = FrozenPoseSeconds(replay);
             List<Dictionary<string, object?>> actors = new();
             Dictionary<string, object?> trackJson = new();
             List<Dictionary<string, object?>> projectiles = new();
@@ -151,6 +152,7 @@ namespace cameraTools.Replay
                     actor["height"] = null; actor["radius"] = null;
                     actor["sizeUnavailable"] = "The prefab is not loaded in this game (its mod is missing), so its collider cannot be read";
                 }
+                if (frozenPose.TryGetValue(key, out float frozen)) actor["frozenPoseSeconds"] = R(frozen);
                 actors.Add(actor);
                 trackJson[track.Key] = Track(track, context.Rate, health.TryGetValue(key, out List<(float, float)> h) ? h : null, replay.FileVersion >= 9);
             }
@@ -231,6 +233,7 @@ namespace cameraTools.Replay
                     ["flags"] = "bit 1 onGround, 2 flying, 4 blocking, 8 inWater, 16 falling, 32 crouching",
                     ["health"] = "health after the last recorded drop; null before the first drop or when the file has no health samples"
                 },
+                ["frozenPoseSeconds"] = "per actor: seconds it moved faster than 0.3 m/s while its recorded bone pose stayed unchanged for more than 0.25 s. Above 0 the actor slides in the replay without its walk animation; record the take again",
                 ["unavailable"] = unavailable,
                 ["actors"] = actors,
                 ["tracks"] = trackJson,
@@ -240,6 +243,43 @@ namespace cameraTools.Replay
                 ["effects"] = effects,
                 ["lighting"] = lighting
             };
+        }
+
+        /// <summary>Seconds each posed actor moved while its recorded pose stayed the same for longer than a quarter second.
+        /// A live Animator changes some bone at least every physics step while the character walks (two samples can
+        /// share one step); a pose that stays unchanged longer means the Animator did not write its bones.</summary>
+        private static Dictionary<(long, uint), float> FrozenPoseSeconds(ReplayFile replay)
+        {
+            Dictionary<(long, uint), (float Time, float Changed, Vector3 Position, List<BonePose> Pose)> previous = new();
+            Dictionary<(long, uint), float> frozen = new();
+            foreach (ReplayFrame frame in replay.Frames)
+                foreach (EntitySnapshot entity in frame.Entities)
+                {
+                    if (entity.IsProjectile || entity.Pose == null || entity.Pose.Count == 0) continue;
+                    (long, uint) key = (entity.ZdoUserID, entity.ZdoID);
+                    if (!frozen.ContainsKey(key)) frozen[key] = 0f;
+                    float changed = frame.Time;
+                    if (previous.TryGetValue(key, out (float Time, float Changed, Vector3 Position, List<BonePose> Pose) last))
+                    {
+                        float elapsed = frame.Time - last.Time;
+                        if (elapsed < 0.5f && SamePose(entity.Pose, last.Pose))
+                        {
+                            changed = last.Changed;
+                            Vector3 moved = entity.Position - last.Position; moved.y = 0f;
+                            if (elapsed > 0f && frame.Time - changed > 0.25f && moved.magnitude / elapsed > 0.3f) frozen[key] += elapsed;
+                        }
+                    }
+                    previous[key] = (frame.Time, changed, entity.Position, entity.Pose);
+                }
+            return frozen;
+        }
+
+        private static bool SamePose(List<BonePose> a, List<BonePose> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (a[i].Path != b[i].Path || !a[i].Rotation.Equals(b[i].Rotation) || !a[i].Position.Equals(b[i].Position)) return false;
+            return true;
         }
 
         private static Dictionary<string, object?> Track(ActorTrack track, float rate, List<(float Time, float Health)>? health, bool hasHealth)
