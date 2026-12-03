@@ -85,11 +85,8 @@ namespace cameraTools.Staging
 
             if (scene.Room != null) StageRoom.Build(scene.Room.Id, scene.Room.MovePlayer, scene.Room.HidePlayer, scene.Room.Height);
             int cleared = 0;
-            if (scene.Clear)
-            {
-                Vector3 centre = scene.ClearAt?.Ground() ?? scene.Actors.FirstOrDefault(a => a.At != null)?.At!.Ground() ?? Player.m_localPlayer.transform.position;
-                cleared = ClearArea(centre, scene.ClearRadius, scene.ClearDrops);
-            }
+            Vector3 centre = scene.ClearAt?.Ground() ?? scene.Actors.FirstOrDefault(a => a.At != null)?.At!.Ground() ?? Player.m_localPlayer.transform.position;
+            if (scene.Clear) cleared = ClearArea(centre, scene.ClearRadius, scene.ClearDrops);
             foreach (StageActorSpec spec in scene.Actors)
             {
                 StagedActor created = Create(spec);
@@ -103,8 +100,9 @@ namespace cameraTools.Staging
                 foreach (StageGuide guide in scene.Guides) StageGuides.Instance.Set(guide);
             }
 
-            _pending.AddRange(scene.Actions);
             string name = recordName ?? scene.Record?.Name ?? "";
+            if (name.Length > 0) CheckCleanSet(centre, scene.ClearRadius);
+            _pending.AddRange(scene.Actions);
             float lead = scene.Record?.Lead ?? 1f;
             _tail = scene.Record?.Tail ?? 2f;
             string after = scene.Record?.After ?? "";
@@ -135,6 +133,27 @@ namespace cameraTools.Staging
             string recordText = name.Length == 0 ? "" : _recordAfter.Length > 0 ? $", recording {name} on '{_recordAfter}'" : $", recording {name}";
             Log(null, $"scene {scene.Name}: {_actors.Count} actors, {scene.Guides.Count} guides, {_pending.Count} actions, {cleared} creatures cleared{recordText}");
             return $"ACCEPTED: scene {scene.Name} running with {_actors.Count} actors, {scene.Guides.Count} guides and {_pending.Count} actions{recordText}; poll ct_stage status until state=idle";
+        }
+
+        /// <summary>
+        /// Refuses to record a take whose set still holds what an earlier take left (chest debris, a chest's spawner,
+        /// tagged props, creatures). The scene's actors and props are removed again, so nothing of this run stays.
+        /// </summary>
+        private void CheckCleanSet(Vector3 centre, float radius)
+        {
+            HashSet<GameObject> own = new(_props.Values.Where(prop => prop != null));
+            List<string> leftovers = CleanSet.Leftovers(centre, radius, own);
+            if (leftovers.Count == 0)
+            {
+                Log(null, $"clean set: nothing left from earlier takes within {radius:F0} m");
+                return;
+            }
+            foreach (string leftover in leftovers) Log(null, "clean set: " + leftover);
+            foreach (GameObject prop in own) DestroyCreature(prop);
+            _props.Clear();
+            RemoveAll();
+            _scene = null;
+            throw new InvalidOperationException($"clean set failed, nothing recorded: {leftovers.Count} objects from earlier takes within {radius:F0} m ({string.Join("; ", leftovers.Take(3))}); clear them (scene clear) and run again; ct_stage log lists all");
         }
 
         private void Update()

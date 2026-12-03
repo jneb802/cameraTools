@@ -65,6 +65,11 @@ namespace cameraTools.Replay
         // state machine but stops writing bones, so a creature the camera did not see would record a frozen pose while
         // its position moved (it slides without walking).
         private readonly Dictionary<Animator, AnimatorCullingMode> _culling = new();
+        // Animators whose bones the recorder has seen move: a character created after this frame's animation update
+        // still holds its prefab's rest pose (a TentaRoot stands at full height before it rises out of the ground).
+        // The value counts the samples left out while the bones still held that pose.
+        private readonly Dictionary<Animator, int> _restSamples = new();
+        private const int MaxRestSamples = 3;
 
         private void Awake()
         {
@@ -123,6 +128,7 @@ namespace cameraTools.Replay
             _recordStartTime = Time.time;
             _nextSample = 0f;
             _bones.Clear();
+            _restSamples.Clear();
             _estimatedBytes = 0;
             _stopReason = "";
 
@@ -169,6 +175,7 @@ namespace cameraTools.Replay
             _scene = null;
             RestoreCulling();
             _bones.Clear();
+            _restSamples.Clear();
             _actors.Clear();
             _saveSummary = $"Recording saved: {RecordingName}.valreplay ({completed.Frames.Count} frames, {completed.Duration:F1}s, {completed.Scene.Count} world objects, {completed.Terrain.Count} zones, {completed.Structures.Count} mod structures, {completed.Effects.Count} effects, {completed.Sounds.Count} sounds, {completed.Deaths.Count} deaths, {completed.Attacks.Count} attacks, {completed.Damage.Count} damage samples, {completed.Hits.Count} hits, {completed.SampleRate} samples per second) {_savedFlyStatus}";
             // Sizes, sun angles and highlights come from loaded game data, so they are read here on the main thread.
@@ -339,6 +346,7 @@ namespace cameraTools.Replay
                                     if (included.Add(current)) bones.Add((PosePath(current, nview.transform), current));
                         _bones[animator] = bones;
                     }
+                    if (character != null && LeaveOutRestPose(animator, nview, bones)) continue;
                     snapshot.Pose = new List<BonePose>(bones.Count);
                     foreach ((string path, Transform bone) in bones)
                         if (bone != null) snapshot.Pose.Add(new BonePose { Path = path, Position = bone.localPosition, Rotation = bone.localRotation, Scale = bone.localScale });
@@ -448,6 +456,39 @@ namespace cameraTools.Replay
                 RenderTexture.ReleaseTemporary(target);
                 Destroy(image);
             }
+        }
+
+        /// <summary>
+        /// True while a character that appeared after the take began still holds its prefab's rest pose, because its
+        /// Animator has not run yet. Its sample is left out, so the replay starts it at its first animated pose.
+        /// After <see cref="MaxRestSamples"/> samples the pose is kept: some characters really stand in their rest pose.
+        /// </summary>
+        private bool LeaveOutRestPose(Animator animator, ZNetView nview, List<(string Path, Transform Bone)> bones)
+        {
+            if (_restSamples.TryGetValue(animator, out int left) && left < 0) return false;
+            if (_currentReplay!.Frames.Count == 0 || left >= MaxRestSamples || !InRestPose(nview, bones))
+            {
+                if (left > 0) cameraToolsPlugin.TemplateLogger.LogInfo($"[ReplayRecorder] {Utils.GetPrefabName(nview.gameObject)}: {left} samples left out until its Animator ran");
+                _restSamples[animator] = -1;
+                return false;
+            }
+            _restSamples[animator] = left + 1;
+            return true;
+        }
+
+        private static bool InRestPose(ZNetView nview, List<(string Path, Transform Bone)> bones)
+        {
+            GameObject? prefab = ZNetScene.instance.GetPrefab(nview.GetZDO().GetPrefab());
+            if (prefab == null) return false;
+            int compared = 0;
+            foreach ((string path, Transform bone) in bones)
+            {
+                Transform? rest = prefab.transform.Find(path);
+                if (bone == null || rest == null) continue;
+                if (Quaternion.Angle(bone.localRotation, rest.localRotation) > 0.01f || (bone.localPosition - rest.localPosition).sqrMagnitude > 1e-8f) return false;
+                compared++;
+            }
+            return compared > 0;
         }
 
         private static string PosePath(Transform bone, Transform root)
