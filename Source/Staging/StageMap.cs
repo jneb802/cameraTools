@@ -18,8 +18,6 @@ namespace cameraTools.Staging
         public Dictionary<string, string> actors = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> props = new(StringComparer.OrdinalIgnoreCase);
 
-        public Dictionary<string, string> Actors => actors;
-
         public static string PathFor(string replayPath) => Path.ChangeExtension(replayPath, ".stage.json");
 
         public static StageMap Load(string replayPath)

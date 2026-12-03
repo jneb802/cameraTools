@@ -141,6 +141,12 @@ namespace cameraTools.Replay.Shots
             Shot = shot;
             _tracks = tracks;
             _heights = heights;
+            Shot.keepInFrame = Shot.keepInFrame.Select(_tracks.Resolve).ToList();
+            if (Shot.framing is FramingSpec named)
+            {
+                if (named.subject != null) named.subject = _tracks.Resolve(named.subject);
+                if (named.partner != null) named.partner = _tracks.Resolve(named.partner);
+            }
             if (Shot.rigs.Count > 0)
             {
                 if (Shot.camera.Count > 0) throw new ArgumentException("A shot has rigs or camera keys, not both");

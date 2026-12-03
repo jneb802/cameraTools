@@ -63,7 +63,7 @@ namespace cameraTools.Replay
         public ReplayTracks(ReplayFile replay)
         {
             if (replay.SourcePath != null)
-                foreach (KeyValuePair<string, string> pair in Staging.StageMap.Load(replay.SourcePath).Actors) Names[pair.Key] = pair.Value;
+                foreach (KeyValuePair<string, string> pair in Staging.StageMap.Load(replay.SourcePath).actors) Names[pair.Key] = pair.Value;
             foreach (ReplayFrame frame in replay.Frames)
                 foreach (EntitySnapshot entity in frame.Entities)
                 {
@@ -81,9 +81,12 @@ namespace cameraTools.Replay
                 }
         }
 
+        /// <summary>The user:id for a stage actor id or "player"; any other text is returned unchanged.</summary>
+        public string Resolve(string actor) => Names.TryGetValue(actor, out string key) ? key : actor;
+
         public ActorTrack Get(string actor)
         {
-            if (Names.TryGetValue(actor, out string key)) actor = key;
+            actor = Resolve(actor);
             (long user, uint id) = CommandText.Actor(actor);
             return ByKey.TryGetValue((user, id), out ActorTrack track) ? track : throw new System.ArgumentException($"No recorded actor {actor}; use ct_replay targets");
         }
