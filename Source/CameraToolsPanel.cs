@@ -158,11 +158,11 @@ namespace cameraTools
                 }
                 catch (System.Exception ex) { _lastAction = ex.Message; }
             }
-            if (CreativeZoneCameraController.IsOrbiting)
+            if (CreativeZoneCameraController.IsRigRunning)
             {
                 if (GUILayout.Button("Stop orbit"))
                 {
-                    CreativeZoneCameraController.StopOrbit();
+                    CreativeZoneCameraController.StopRig();
                     _lastAction = "Orbit stopped";
                 }
             }
@@ -170,7 +170,7 @@ namespace cameraTools
             {
                 try
                 {
-                    CreativeZoneCameraController.StartOrbit(Vector3.zero, 20f, 360f);
+                    CreativeZoneCameraController.StartRigs(new[] { RigSpec.Parse("orbit", new[] { "target=player", "seconds=20" }) });
                     _lastAction = "Orbit started";
                 }
                 catch (System.Exception ex) { _lastAction = ex.Message; }

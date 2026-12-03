@@ -23,6 +23,8 @@ namespace cameraTools.Replay.Shots
         /// <summary>Frozen moments: the fight stops at each freeze's replay time for its seconds while the camera keeps moving.</summary>
         public List<FreezeKey> freezes = new();
         public List<CameraKey> camera = new();
+        /// <summary>Named camera moves (see <see cref="RigSpec"/>), expanded into <see cref="camera"/> keys when the shot loads. Use rigs or camera, not both.</summary>
+        public List<JObject> rigs = new();
         /// <summary>Seconds of output time the aim takes to catch up with its target; 0 aims exactly.</summary>
         public float lookSmoothing;
         public List<ShakeKey> shake = new();
@@ -139,6 +141,12 @@ namespace cameraTools.Replay.Shots
             Shot = shot;
             _tracks = tracks;
             _heights = heights;
+            if (Shot.rigs.Count > 0)
+            {
+                if (Shot.camera.Count > 0) throw new ArgumentException("A shot has rigs or camera keys, not both");
+                Shot.freezes.Sort((a, b) => a.t.CompareTo(b.t));
+                Shot.camera = RigKeys.Expand(this, Shot.rigs.Select(RigSpec.Parse).ToList());
+            }
             Validate();
             Shot.camera.Sort((a, b) => a.t != b.t ? a.t.CompareTo(b.t) : (a.freeze ?? 0f).CompareTo(b.freeze ?? 0f));
             Shot.speed.Sort((a, b) => a.t.CompareTo(b.t));
@@ -319,6 +327,22 @@ namespace cameraTools.Replay.Shots
         /// </summary>
         public float CameraClock(float replay, float frozen) => replay + FrozenBefore(replay) + frozen;
 
+        /// <summary>The replay time, and the seconds into a freeze there, of a moment on the camera clock.</summary>
+        public (float Replay, float Frozen) FromClock(float clock)
+        {
+            float frozenBefore = 0f;
+            foreach (FreezeKey freeze in Shot.freezes)
+            {
+                float freezeClock = freeze.t + frozenBefore;
+                if (clock < freezeClock - SameTime) break;
+                if (clock <= freezeClock + freeze.seconds + SameTime) return (freeze.t, Mathf.Clamp(clock - freezeClock, 0f, freeze.seconds));
+                frozenBefore += freeze.seconds;
+            }
+            return (clock - frozenBefore, 0f);
+        }
+
+        internal ReplayTracks Tracks => _tracks;
+
         /// <summary>The shot's first output frame.</summary>
         public ShotTime First() => new(Shot.start, 0f, FreezeAt(Shot.start) != null);
 
@@ -436,5 +460,79 @@ namespace cameraTools.Replay.Shots
 
         internal static string F(float value) => value.ToString("F2", CultureInfo.InvariantCulture);
         internal static string F(Vector3 value) => $"{F(value.x)},{F(value.y)},{F(value.z)}";
+    }
+
+    /// <summary>Turns a shot's rigs into camera keys on the shot's camera clock, a key every <see cref="Step"/> seconds.</summary>
+    internal static class RigKeys
+    {
+        internal const float Step = 0.2f;
+        /// <summary>A camera jump larger than this between two rigs is refused unless the later rig says cut.</summary>
+        internal const float MaxJoin = 0.5f;
+
+        internal static List<CameraKey> Expand(ShotEvaluator evaluator, List<RigSpec> rigs)
+        {
+            ShotFile shot = evaluator.Shot;
+            rigs = rigs.OrderBy(r => r.At).ToList();
+            float shotEnd = evaluator.CameraClock(shot.end, 0f);
+            List<CameraKey> keys = new();
+            Vector3? lastEnd = null;
+            for (int index = 0; index < rigs.Count; index++)
+            {
+                RigSpec rig = rigs[index];
+                float end = rig.Seconds is float seconds ? rig.At + seconds : index + 1 < rigs.Count ? rigs[index + 1].At : shotEnd;
+                if (end <= rig.At) throw new ArgumentException($"Rig {rig.Kind} at {rig.At} ends at {end}, before it starts");
+                if (index + 1 < rigs.Count && end > rigs[index + 1].At + 0.001f) throw new ArgumentException($"Rig {rig.Kind} at {rig.At} runs to {end}, past the next rig at {rigs[index + 1].At}");
+                (float startTime, float startFrozen) = evaluator.FromClock(rig.At);
+                (Vector3 startPosition, float startYaw, float height) = Subject(evaluator, rig, startTime);
+                int count = Mathf.Max(1, Mathf.CeilToInt((end - rig.At) / Step - 0.001f));
+                for (int i = 0; i <= count; i++)
+                {
+                    float clock = i == count ? end : rig.At + i * Step;
+                    // The next rig's first key replaces this rig's last one, so two keys never share a clock time.
+                    if (i == count && index + 1 < rigs.Count && Mathf.Abs(rigs[index + 1].At - end) < 0.001f) continue;
+                    (float time, float frozen) = evaluator.FromClock(clock);
+                    (Vector3 subject, float yawNow, _) = Subject(evaluator, rig, time);
+                    (Vector3 position, Vector3 look, float roll) = rig.Pose((clock - rig.At) / (end - rig.At), subject, height, startPosition, startYaw, yawNow);
+                    if (i == 0 && lastEnd is Vector3 previous && !rig.Cut && Vector3.Distance(previous, position) > MaxJoin)
+                        throw new ArgumentException($"The camera jumps {Vector3.Distance(previous, position):F2} m where rig {rig.Kind} starts at {rig.At}; start it where the last rig ended or set cut=true");
+                    keys.Add(Key(rig, time, frozen, evaluator, position, subject, look, roll));
+                    if (i == count || (i == count - 1 && index + 1 < rigs.Count && Mathf.Abs(rigs[index + 1].At - end) < 0.001f))
+                    {
+                        (float endTime, _) = evaluator.FromClock(end);
+                        (Vector3 endSubject, float endYaw, _) = Subject(evaluator, rig, endTime);
+                        lastEnd = rig.Pose(1f, endSubject, height, startPosition, startYaw, endYaw).Position;
+                    }
+                }
+            }
+            return keys;
+        }
+
+        /// <summary>A key whose position moves with the subject, so the camera keeps the rig's spacing between keys too.</summary>
+        private static CameraKey Key(RigSpec rig, float time, float frozen, ShotEvaluator evaluator, Vector3 position, Vector3 subject, Vector3 look, float roll)
+        {
+            bool actor = rig.TargetPoint == null && rig.Kind != "static" && !(rig.Kind == "fpv" && rig.WorldFrame);
+            JToken Point(Vector3 v) => new JArray(v.x, v.y, v.z);
+            CameraKey key = new()
+            {
+                t = time,
+                freeze = evaluator.FreezeAt(time) != null ? frozen : null,
+                position = actor ? new JObject { ["actor"] = rig.Target, ["offset"] = Point(position - subject) } : Point(position),
+                lookAt = rig.TargetPoint is Vector3 || rig.LookAlongPath
+                    ? Point(look)
+                    : new JObject { ["actor"] = rig.Target, ["height"] = rig.LookHeight },
+                fov = rig.Fov,
+                roll = Mathf.Abs(roll) > 0.01f ? roll : null,
+                ease = "linear"
+            };
+            return key;
+        }
+
+        private static (Vector3 Position, float Yaw, float Height) Subject(ShotEvaluator evaluator, RigSpec rig, float time)
+        {
+            if (rig.TargetPoint is Vector3 point) return (point, 0f, 0f);
+            ActorTrack track = evaluator.Tracks.Get(rig.Target);
+            track.Sample(Mathf.Clamp(time, track.Start, track.End), out Vector3 position, out Quaternion rotation);
+            return (position, rotation.eulerAngles.y, evaluator.Height(track));
+        }
     }
 }

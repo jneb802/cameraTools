@@ -29,8 +29,7 @@ namespace cameraTools.Markers
                     case MarkerVisibilityMode.Hide: return false;
                     default:
                         return MarkerMode.Placing
-                               && !CreativeZoneCameraController.IsMoving
-                               && !CreativeZoneCameraController.IsOrbiting
+                               && !CreativeZoneCameraController.IsRigRunning
                                && !PathPlayer.IsPlaying;
                 }
             }

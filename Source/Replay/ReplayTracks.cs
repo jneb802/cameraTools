@@ -57,8 +57,13 @@ namespace cameraTools.Replay
         public readonly Dictionary<(long, uint), ActorTrack> ByKey = new();
         public readonly List<ActorTrack> All = new();
 
+        /// <summary>Stage actor ids (and "player") to user:id, from the recording's .stage.json when a ct_stage scene recorded it.</summary>
+        public readonly Dictionary<string, string> Names = new(System.StringComparer.OrdinalIgnoreCase);
+
         public ReplayTracks(ReplayFile replay)
         {
+            if (replay.SourcePath != null)
+                foreach (KeyValuePair<string, string> pair in Staging.StageMap.Load(replay.SourcePath).Actors) Names[pair.Key] = pair.Value;
             foreach (ReplayFrame frame in replay.Frames)
                 foreach (EntitySnapshot entity in frame.Entities)
                 {
@@ -78,6 +83,7 @@ namespace cameraTools.Replay
 
         public ActorTrack Get(string actor)
         {
+            if (Names.TryGetValue(actor, out string key)) actor = key;
             (long user, uint id) = CommandText.Actor(actor);
             return ByKey.TryGetValue((user, id), out ActorTrack track) ? track : throw new System.ArgumentException($"No recorded actor {actor}; use ct_replay targets");
         }

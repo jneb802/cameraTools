@@ -22,14 +22,11 @@ namespace cameraTools
             "ct_ui <show|hide|toggle|status> [camera|replay] - the Camera Tools window (F6) and its tab. The Replay tab exists only while a replay plays.",
             "ct_freefly <on|off|toggle|status> - free camera. Needs a loaded world or replay.",
             "ct_hud <show|hide|toggle|status> - game HUD.",
-            "ct_follow <on|off|toggle|status> - the player follows the free camera.",
-            "ct_smooth [0-1] - free camera smoothness; no value reports it.",
             "ct_frame <on|off|toggle|status> - 9:16 crop guide lines.",
             "ct_prepare [x y z] - free camera on, HUD off, then status relative to the origin.",
             "ct_status [x y z] - camera position, distance, angles and aim error relative to the origin (default 0 0 0).",
             "ct_place <cameraX cameraY cameraZ> <lookX lookY lookZ> - place the camera and aim it.",
-            "ct_orbit <start|stop|status> [duration=20] [degrees=360] [x y z] - orbit the origin from the current camera position.",
-            "ct_move <start|stop|status> [duration startX startY startZ endX endY endZ] [lookX lookY lookZ] [linear|ease|in|out] - straight move.",
+            "ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status - live camera move around target=player|<stage actor>|x,y,z. Keys: seconds angle distance height turn from to offset=x,y,z frame=actor|world points=x,y,z;x,y,z look=target|path look_height fov ease. run reads BepInEx/config/cameraTools/rigs/<file>.json, a list of rigs with 'at' seconds.",
             "ct_screenshot [filename] - PNG into BepInEx/config/cameraTools/screenshots.",
             "ct_settings list | get <Section.Key> | set <Section.Key> <value> - cameraTools config; set saves the file.",
             "ct_replay record or record: " + ReplayCommands.RecordUsage + ". Add --allowfly to permit a player in debug fly mode. record stop - save it (ACCEPTED; poll record status until state=idle).",
@@ -58,7 +55,7 @@ namespace cameraTools
             "ct_replay map [time|from-to] [sizeMeters] [pixels] - overhead PNG of the fight with a pixel-to-world JSON. ct_replay scene-export [margin] - <file>.scene.json heights and obstacles.",
             "ct_fov [degrees|reset] - field of view.",
             "ct_shot play <file> [from] | stop | status - play a shot file (BepInEx/config/cameraTools/shots) in step with the replay clock.",
-            "ct_shot check <file> [aspect] - report blocked views, camera under ground or inside objects, actors leaving the frame, camera too close; ERROR when the shot's area is not loaded.",
+            "ct_shot check <file> [aspect] [--every-frame [fps]] - report blocked views, camera under ground or inside objects, actors leaving the frame, camera too close; ERROR when the shot's area is not loaded.",
             "ct_shot preview <file> [times...|count N] [--overlays] - stills at replay times (ACCEPTED; poll ct_shot status until mode=idle).",
             "ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] | render-all <folder> | render status | render cancel - frame-by-frame render; refused when the shot's area is not loaded unless --allow-unloaded.",
             "ct_shot new <name> | key [time] | save [name] - build a shot by hand from the free camera."
@@ -85,19 +82,6 @@ namespace cameraTools
                     CameraToolsPanel.Tab = tab == "replay" ? CameraToolsPanel.PanelTab.Replay : CameraToolsPanel.PanelTab.Camera;
                 }
                 return $"panel={CameraToolsPanel.Visible} tab={CameraToolsPanel.Tab.ToString().ToLowerInvariant()} replayTab={ReplayPlayer.IsPlaying}";
-            });
-
-            Command("ct_follow", "Player follows the free camera: ct_follow <on|off|toggle|status>", args =>
-            {
-                if (args.Length > 1 && args[1].ToLowerInvariant() != "status") PlayerFollowPatch.FollowEnabled = CommandText.Switch(args[1], PlayerFollowPatch.FollowEnabled);
-                return $"follow={PlayerFollowPatch.FollowEnabled}";
-            });
-
-            Command("ct_smooth", "Free camera smoothness: ct_smooth [0-1]", args =>
-            {
-                if (GameCamera.instance == null) throw new InvalidOperationException("GameCamera is not ready.");
-                if (args.Length > 1) GameCamera.instance.SetFreeFlySmoothness(CommandText.Number(args[1], 0f, 1f, "Smoothness"));
-                return $"smoothness={GameCamera.instance.GetFreeFlySmoothness().ToString("F2", CultureInfo.InvariantCulture)}";
             });
 
             Command("ct_frame", "9:16 crop guide: ct_frame <on|off|toggle|status>", args =>

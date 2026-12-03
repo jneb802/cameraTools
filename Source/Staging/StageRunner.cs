@@ -16,6 +16,9 @@ namespace cameraTools.Staging
     internal sealed class StageRunner : MonoBehaviour
     {
         public const string PlayerId = "player";
+        /// <summary>ZDO string that marks an object a scene spawned, with the scene's take tag as its value.</summary>
+        public const string TakeKey = "ct_take";
+        private readonly Dictionary<string, GameObject> _props = new(StringComparer.OrdinalIgnoreCase);
         private const float MaxSceneSeconds = 300f;
 
         public static StageRunner? Instance { get; private set; }
@@ -87,7 +90,13 @@ namespace cameraTools.Staging
                 Vector3 centre = scene.ClearAt?.Ground() ?? scene.Actors.FirstOrDefault(a => a.At != null)?.At!.Ground() ?? Player.m_localPlayer.transform.position;
                 cleared = ClearArea(centre, scene.ClearRadius, scene.ClearDrops);
             }
-            foreach (StageActorSpec spec in scene.Actors) Create(spec);
+            foreach (StageActorSpec spec in scene.Actors)
+            {
+                StagedActor created = Create(spec);
+                if (created.Spawned) created.ZdoStrings[TakeKey] = scene.Take;
+            }
+            _props.Clear();
+            foreach (StagePropSpec prop in scene.Props) _props[prop.Id] = SpawnProp(prop, scene.Take);
             if (StageGuides.Instance != null)
             {
                 StageGuides.Instance.Clear();
@@ -210,6 +219,7 @@ namespace cameraTools.Staging
             if (_recording.Length > 0 && ReplayRecorder.IsRecording)
             {
                 SaveHighlights();
+                SaveMap();
                 ReplayRecorder.Instance.StopRecording();
             }
             string name = _recording;
@@ -343,6 +353,7 @@ namespace cameraTools.Staging
                 if (health > actor.Character.GetMaxHealth()) actor.Character.SetMaxHealth(health);
                 actor.Character.SetHealth(health);
             }
+            foreach (string item in spec.Gear) Give(actor, item);
             if (spec.Item.Length > 0) Equip(actor, spec.Item);
             if (spec.State == "sleep") actor.Sleep();
             else if (spec.State == "free") actor.Release(false, null);
@@ -397,7 +408,16 @@ namespace cameraTools.Staging
             if (drops)
             {
                 foreach (ItemDrop drop in ItemDrop.s_instances.ToList())
-                    if (drop != null && Vector3.Distance(drop.transform.position, centre) <= radius) DestroyCreature(drop.gameObject);
+                    if (drop != null && Vector3.Distance(drop.transform.position, centre) <= radius) { DestroyCreature(drop.gameObject); count++; }
+            }
+            // Objects an earlier take spawned (any take tag), and ragdolls left by deaths.
+            foreach (ZNetView view in ZNetScene.instance.m_instances.Values.ToList())
+            {
+                if (view == null || !view.IsValid() || Vector3.Distance(view.transform.position, centre) > radius) continue;
+                if (view.GetComponent<Character>() is Character character && (character.IsPlayer() || character.GetComponent<StagedActor>() != null)) continue;
+                if (view.GetZDO().GetString(TakeKey).Length == 0 && view.GetComponent<Ragdoll>() == null) continue;
+                DestroyCreature(view.gameObject);
+                count++;
             }
             return count;
         }
@@ -424,6 +444,23 @@ namespace cameraTools.Staging
         private static bool Matches(Character character, string name) =>
             string.Equals(Utils.GetPrefabName(character.gameObject), name, StringComparison.OrdinalIgnoreCase)
             || character.m_name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>Puts one of an item in the actor's inventory when it has none, then equips it.</summary>
+        private static void Give(StagedActor actor, string prefabName)
+        {
+            if (actor.Character is not Humanoid humanoid) throw new InvalidOperationException($"{actor.Id} cannot wear items");
+            ItemDrop.ItemData? item = StagedActor.FindWeapon(humanoid, prefabName);
+            if (item == null)
+            {
+                ItemDrop drop = FindPrefab(prefabName).GetComponent<ItemDrop>() ?? throw new ArgumentException($"{prefabName} is not an item");
+                ItemDrop.ItemData copy = drop.m_itemData.Clone();
+                copy.m_dropPrefab = drop.gameObject;
+                copy.m_stack = 1;
+                if (!humanoid.GetInventory().AddItem(copy)) throw new InvalidOperationException($"{actor.Id} has no room for {prefabName}");
+                item = copy;
+            }
+            if (item.IsEquipable() && !humanoid.IsItemEquiped(item)) humanoid.EquipItem(item, triggerEquipEffects: false);
+        }
 
         private static void Equip(StagedActor actor, string item)
         {
@@ -476,6 +513,31 @@ namespace cameraTools.Staging
                     createdUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                 });
             }
+        }
+
+        /// <summary>Writes &lt;recording&gt;.stage.json: each actor's user:id, the take tag and when scene time 0 plays.</summary>
+        private void SaveMap()
+        {
+            StageMap map = new() { scene = _scene?.Name ?? "", take = _scene?.Take ?? "", sceneStart = (float)Math.Round(_start - _recordStart, 3) };
+            foreach (KeyValuePair<string, StagedActor> pair in _actors)
+                if (pair.Value != null && pair.Value.Character != null && pair.Value.Character.GetComponent<ZNetView>() is ZNetView view && view.IsValid())
+                    map.actors[pair.Key] = Key(view.GetZDO().m_uid);
+            foreach (KeyValuePair<string, GameObject> pair in _props)
+                if (pair.Value != null && pair.Value.GetComponent<ZNetView>() is ZNetView view && view.IsValid())
+                    map.props[pair.Key] = Key(view.GetZDO().m_uid);
+            string path = Path.Combine(ReplayFileIO.GetReplayDirectory(), _recording + ".valreplay");
+            try { map.Save(path); }
+            catch (Exception error) { cameraToolsPlugin.TemplateLogger.LogWarning("Stage map not saved: " + error.Message); }
+        }
+
+        private static string Key(ZDOID id) => $"{id.UserID}:{id.ID}";
+
+        private static GameObject SpawnProp(StagePropSpec spec, string take)
+        {
+            Vector3 at = spec.At!.Ground();
+            GameObject spawned = Instantiate(FindPrefab(spec.Prefab), at, Quaternion.Euler(0f, spec.Facing, 0f));
+            if (spawned.GetComponent<ZNetView>() is ZNetView view && view.IsValid()) view.GetZDO().Set(TakeKey, take);
+            return spawned;
         }
 
         private void SaveHighlights()

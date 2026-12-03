@@ -13,7 +13,7 @@ While a replay plays, the window opens on its **Replay** tab: play, pause, timel
 - Toggle player-follow-camera mode.
 - Show camera distance and angle from origin `0,0,0`.
 - Prepare the camera for capture.
-- Start or stop a 360 degree orbit.
+- Start or stop a 360 degree orbit around the player.
 - Capture a PNG screenshot.
 
 ## CLI Commands
@@ -25,14 +25,11 @@ ct_help
 ct_ui <show|hide|toggle|status> [camera|replay]
 ct_freefly <on|off|toggle|status>
 ct_hud <show|hide|toggle|status>
-ct_follow <on|off|toggle|status>
-ct_smooth [0-1]
 ct_frame <on|off|toggle|status>
 ct_prepare [x y z]
 ct_status [x y z]
 ct_place <cameraX cameraY cameraZ> <lookX lookY lookZ>
-ct_move <start|stop|status> [duration] [startX startY startZ endX endY endZ] [lookX lookY lookZ] [linear|ease|in|out]
-ct_orbit <start|stop|status> [duration] [degrees] [x y z]
+ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status
 ct_screenshot [filename] [--overlays]
 ct_fov [degrees|reset]
 ct_hide <name> [radius] | show | status
@@ -43,7 +40,7 @@ record [name] | record start [name] [--rate 30|60] | record stop | record status
 replay <file> | replay list | replay info <file> | replay events <file> | replay digest <file> [rate] | replay downsample <file> <new name> | replay folder | replay browser <open|close|status> | replay exit
 ct_grid <on|off|status> [spacing] | ct_grid cell <name> | ct_grid probe <x> <z>
 ct_trails <on|off|status> [user:id ...]
-ct_shot play <file> [from] | stop | status | check <file> [aspect] [--pixels [rate]] [--pixels-debug] | preview <file> [times...|count N] [--strip N] [--size WxH] [--overlays]
+ct_shot play <file> [from] | stop | status | check <file> [aspect] [--pixels [rate]] [--pixels-debug] [--every-frame [fps]] | preview <file> [times...|count N] [--strip N] [--size WxH] [--overlays]
 ct_shot solve <intent file> [--no-pixels] [--keep N] | measure <render folder or .render.json> [aspect]
 ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] | render status | render cancel | render-all <folder> [options]
 ct_shot new <name> | key [time] | save [name]
@@ -91,12 +88,12 @@ ct_replay exit               # ACCEPTED; poll until state=menu
 | Window | Camera and Replay tabs | `ct_ui show camera`, `ct_ui show replay` |
 | Camera | Free Fly | `ct_freefly on\|off` |
 | Camera | Show HUD | `ct_hud show\|hide` |
-| Camera | Player Follows Camera | `ct_follow on\|off` |
-| Camera | Smoothness slider, value field and Apply | `ct_smooth <0-1>` |
+| Camera | Player Follows Camera | panel only |
+| Camera | Smoothness slider, value field and Apply | panel only |
 | Camera | Show 9:16 Frame | `ct_frame on\|off` |
 | Camera | Status text | `ct_status [x y z]` |
 | Camera | Prepare | `ct_prepare` |
-| Camera | Orbit 360 / Stop Orbit | `ct_orbit start 20 360` / `ct_orbit stop` |
+| Camera | Orbit 360 / Stop Orbit | `ct_rig orbit target=player seconds=20` / `ct_rig stop` |
 | Camera | Screenshot | `ct_screenshot [filename]` |
 | Replay | Show the window on the Replay tab | `ct_replay ui show` |
 | Replay | Time, duration, Playing/Paused | `ct_replay status` |
@@ -276,6 +273,46 @@ While watching, `H` (setting `Replay.HighlightKey`) tags the current moment with
 - `ct_replay map [time | from-to] [sizeMeters] [pixels]` writes `BepInEx/config/cameraTools/maps/<name>-map-<range>.png`: a straight-down view of the fight area with the grid, cell names, trails over the range and actors at the time, drawn on top so trees cannot hide them. Image up is north. The `.json` beside it converts pixels to world coordinates.
 - `ct_replay scene-export [margin]` writes `<name>.scene.json`: the surface height every meter over the fight area plus `margin` (default 30 m), terrain-only heights, and the bounds of every solid object, so camera positions can be chosen with clearance before they are checked in the game.
 
+## Camera rigs
+
+A rig is a named camera move around a subject. The same rig drives the live camera (`ct_rig`) and a replay shot (a shot file's `rigs` list), so a move looks the same in a live take and in a replay render.
+
+```text
+ct_rig orbit target=player distance=4 height=1.6 turn=360 seconds=8   # live: one full orbit around the player
+ct_rig follow target=hero offset=0,1.6,-4                             # behind a ct_stage actor, turning with it
+ct_rig run opening                                                     # BepInEx/config/cameraTools/rigs/opening.json, a list of rigs with "at"
+ct_rig status | stop
+```
+
+| Rig | Camera | Keys (defaults) |
+|---|---|---|
+| `static` | a fixed place, aimed at the subject | `position` [x, y, z], or `angle` (90), `distance` (4) and `height` (1.6) from where the subject stands when the rig starts |
+| `follow` | a fixed offset from the subject | `offset` [right, up, forward] (0, 1.6, -4); `frame` `actor` (turns with the subject) or `world` |
+| `orbit` | round the subject | `angle` (90, start bearing), `turn` (360 degrees, negative turns the other way), `distance` (4), `height` (1.6) |
+| `push` | toward the subject | `from` (6) to `to` (2.5) metres, at `angle` (0) and `height` (1.6) |
+| `pull` | away from the subject | `from` (2.5) to `to` (6) metres, at `angle` (0) and `height` (1.6) |
+| `crane` | up or down | `from` (0.6) to `to` (5) metres high, at `distance` (5) and `angle` (0) |
+| `fpv` | a drone path through points, banking into turns (at most 20 degrees) | `points` (at least two, [right, up, forward] from where the subject stands when the rig starts, or world points with `frame: world`), `look` (`target`, or `path` to look along the flight) |
+
+Every rig also takes `target` (an actor: `user:id`, a `ct_stage` actor id such as `hero`, `player` live; or a point), `at` (start time), `seconds` (until the next rig or the end of the shot when left out), `look_height` (0.6 of the body height), `fov` and `ease` (`linear`, `ease`, `in`, `out`). Bearings (`angle`) are degrees clockwise from the subject's facing when the rig starts: 0 in front, 90 on its right, 180 behind, 270 on its left.
+
+In a shot file, `rigs` replaces `camera` (a shot has one or the other). Rig times are on the shot's camera clock: replay seconds plus every frozen second before them, so a rig can run through a freeze:
+
+```json
+{
+  "replay": "s04", "name": "s04-orbit-freeze", "start": 1.0, "end": 5.0,
+  "freezes": [{"t": 3.0, "seconds": 4.0}],
+  "rigs": [
+    {"at": 1.0, "rig": "follow", "target": "hero", "offset": [2.5, 1.5, 0]},
+    {"at": 3.0, "rig": "orbit", "target": "hero", "angle": 90, "distance": 2.5, "height": 1.5, "turn": 360, "seconds": 4.0},
+    {"at": 7.0, "rig": "follow", "target": "hero", "offset": [2.5, 1.5, 0]}
+  ],
+  "framing": {"subject": "hero"}
+}
+```
+
+The shot loads the rigs as camera keys every 0.2 s. A rig that starts more than 0.5 m from where the rig before it ended is refused; set `"cut": true` on it for a deliberate jump.
+
 ## Shots
 
 A shot file is a camera move timed in replay seconds. While it plays it owns the replay clock, so the camera and the recorded action stay in step at any speed, and slow motion slows the game's own particles, cloth and water by the same amount. Shot files live in `BepInEx/config/cameraTools/shots/` (subfolders allowed); commands take a name relative to that folder or a full path.
@@ -306,6 +343,7 @@ A shot file is a camera move timed in replay seconds. While it plays it owns the
 | `start`, `end` | replay seconds the shot covers |
 | `speed` | `{t, speed}` keys in replay seconds, 0.05 to 4, blended smoothly between keys. Each replay second plays for `1 / speed` output seconds |
 | `camera` | keys at replay times; a key with `"freeze": s` sits `s` output seconds into the freeze at its `t`. `position` is a world point `[x, y, z]` or `{actor, offset, frame}`: an offset from the actor's feet, in world axes or, with `"frame": "actor"`, turned with the actor's facing. `lookAt` is a world point or `{actor, height, offset}` where `height` is a fraction of the body height (default 0.6); with `"between": "<user:id>"` it is the midpoint of the two actors, each at `height` of its own body (an actor that died holds its last place), so a two-shot stays on both fighters. `fov` in degrees (default 65), `roll` in degrees, `ease` (`linear`, `ease`, `in`, `out`) from this key to the next. Positions and aim follow a smooth curve through the keys; actor-relative keys follow the actor through the whole shot |
+| `rigs` | named camera moves instead of `camera` keys; see [Camera rigs](#camera-rigs) |
 | `freezes` | `{t, seconds}`: the fight stops at replay time `t` for `seconds` of output while the camera keeps moving (a frozen-moment orbit). See [Freezes](#freezes) |
 | `lookSmoothing` | seconds the aim takes to catch up with its target, so aim on a fast actor does not jitter; 0 aims exactly |
 | `shake`, `shakeOnEvents` | rotation shake in degrees, at fixed times or on every `death`, `hit`, `damage` or `attack` event (optionally of one `actor`, `minTaken` for hits). The same every run |
@@ -538,7 +576,13 @@ A scene file in `BepInEx/config/cameraTools/scenes/<scene>.json` runs a whole fi
 }
 ```
 
-Actors: `id` (`player` is the local player), `prefab` (spawn) or `take` (stage the nearest creature of that name within `radius`), `at`, `facing` or `toward`, `level`, `health`, `state` (`hold`, `sleep`, `free`), `item`, `zdo` (ZDO strings kept at these values while staged, checked every physics step: `{"VE_Encounter": ""}` keeps a boss spawned inside a Valheim Endgame room out of the room's run, so clearing the room does not kill it and its run-gated abilities keep working). `clear` is `true`/`false` or `{radius, at, drops}`: it removes creatures that are not staged and dropped items.
+Actors: `id` (`player` is the local player), `prefab` (spawn) or `take` (stage the nearest creature of that name within `radius`), `at`, `facing` or `toward`, `level`, `health`, `state` (`hold`, `sleep`, `free`), `item`, `gear` (items the actor carries and wears: given when missing, then equipped), `zdo` (ZDO strings kept at these values while staged, checked every physics step: `{"VE_Encounter": ""}` keeps a boss spawned inside a Valheim Endgame room out of the room's run, so clearing the room does not kill it and its run-gated abilities keep working). `clear` is `true`/`false` or `{radius, at, drops}`: it removes creatures that are not staged, dropped items, ragdolls and every object an earlier scene spawned.
+
+The clean set: every creature and prop a scene spawns carries the scene's take tag (ZDO string `ct_take`, value `take`, default the scene name). The next run's clear removes anything with a take tag in its radius, so a chest or a body from an earlier take is gone before the next one starts. `props` places objects that are not creatures: `{"id", "prefab", "at", "facing"}`.
+
+When a scene records, it also writes `<recording>.stage.json` next to the recording: each actor's `user:id`, each prop's, the take tag and `sceneStart` (the replay time at which scene time 0 plays). Shot files and rigs can then name actors by their stage id (`hero`) instead of `user:id`.
+
+`ct_stage check <scene>` measures a scene before it runs, without moving anyone: each actor's start place (water, objects in the way), and every 0.5 m of each walk route the ground slope (over 32 degrees), water deeper than 0.4 m, obstacles at knee and chest height in the walking direction, and a wall within 2.5 m where a route ends (an actor walking toward a wall). The reply is `OK: pass=true|false ...` with one `issue type=...` line per finding.
 
 ### Staging in a mod room
 
@@ -613,3 +657,13 @@ dotnet build
 ```
 
 The built DLL is in `bin/Debug/`.
+
+## Notes for agents
+
+- Read the reply's first word: `OK:`, `ACCEPTED:` (poll the named status command), `PENDING:`, `ERROR:`.
+- `GameCamera is not ready` or `Hud is not ready`: the player is not fully in the world yet. Wait and retry.
+- The recorder refuses to start while the player is in debug fly mode. Turn fly mode off for a ground take, or pass `--allowfly` for a flying take; `record status` reports `flyDuringTake=true` when the player flew at any sample.
+- While recording, every recorded creature's Animator runs with `AlwaysAnimate` (restored when the recording stops). A creature the camera did not see used to record a frozen pose while its position moved, so it slid without walking in the replay.
+- `ct_shot check` and `render` need the replay open as a session: from the main menu, `replay <name>`, then wait for `ct_replay state` to report `state=session`. Typed inside a loaded world, `replay <name>` gives `state=overlay`.
+- Read a check's result from `shots/<shot>.check.json` once it is newer than the request: `ct_shot status` shows the previous job's text until the new check finishes.
+- A shot file needs `start` and `end` as well as its camera keys or rigs.

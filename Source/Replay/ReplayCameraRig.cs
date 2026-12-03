@@ -63,8 +63,7 @@ namespace cameraTools.Replay
             if (target == null) throw new InvalidOperationException("Target is absent at this time; seek to its recorded lifetime first");
             GameCamera camera = GameCamera.m_instance;
             ReplayPlayer.Instance.Detach();
-            CreativeZoneCameraController.StopOrbit();
-            CreativeZoneCameraController.StopMove();
+            CreativeZoneCameraController.StopRig();
             cameraTools.Markers.PathPlayer.Stop();
             if (view == "aim")
             {

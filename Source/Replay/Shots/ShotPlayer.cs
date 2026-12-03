@@ -144,8 +144,7 @@ namespace cameraTools.Replay.Shots
             if (_mode == Mode.Render) throw new InvalidOperationException("A render is running; use ct_shot render cancel");
             ReplayPlayer player = ReplayPlayer.Instance;
             player.Detach();
-            CreativeZoneCameraController.StopOrbit();
-            CreativeZoneCameraController.StopMove();
+            CreativeZoneCameraController.StopRig();
             cameraTools.Markers.PathPlayer.Stop();
             ClearProps();
             if (!_pixelPass) _props = new ShotProps(evaluator.Shot, player.Tracks);
@@ -334,7 +333,7 @@ namespace cameraTools.Replay.Shots
         /// reports the old checks and the framing measurements; see <see cref="ShotCheck"/>. Writes the report with the
         /// per-step series to &lt;shot&gt;.check.json.
         /// </summary>
-        internal string Check(string path, float aspect)
+        internal string Check(string path, float aspect, int? everyFrameFps = null)
         {
             ShotEvaluator evaluator = Evaluator(path);
             Stopwatch clock = Stopwatch.StartNew();
@@ -344,12 +343,14 @@ namespace cameraTools.Replay.Shots
             {
                 ShotAnalysis refused = new();
                 refused.Issues.Add(unloaded.Issue());
-                WriteCheck(report, path, evaluator, aspect, refused, null);
+                WriteCheck(report, path, evaluator, aspect, refused, null, 0.05f);
                 _jobResult = $"check {evaluator.Shot.name}: refused, {unloaded.Message}";
                 return $"ERROR: {unloaded.Message} report={report}" + IssueLines(refused.Issues);
             }
-            ShotAnalysis analysis = ShotCheck.Analyse(evaluator, aspect, new CheckSettings(), ShotCheck.Canopies(evaluator));
-            WriteCheck(report, path, evaluator, aspect, analysis, null);
+            // Every output frame: one measure per frame at the render's frame rate, freezes included.
+            CheckSettings settings = everyFrameFps is int fps ? new CheckSettings { Fps = fps, Step = 1f / fps } : new CheckSettings();
+            ShotAnalysis analysis = ShotCheck.Analyse(evaluator, aspect, settings, ShotCheck.Canopies(evaluator));
+            WriteCheck(report, path, evaluator, aspect, analysis, null, settings.Step);
             _jobResult = $"check {evaluator.Shot.name}: {analysis.Issues.Count} issues score={analysis.Score:F2}";
             return $"OK: issues={analysis.Issues.Count} score={analysis.Score:F2} seconds={clock.Elapsed.TotalSeconds:F2} report={report}" + IssueLines(analysis.Issues);
         }
@@ -361,11 +362,11 @@ namespace cameraTools.Replay.Shots
             return lines.Length > 0 ? "\n" + lines : "";
         }
 
-        private static void WriteCheck(string report, string path, ShotEvaluator evaluator, float aspect, ShotAnalysis analysis, Dictionary<string, object?>? pixels)
+        private static void WriteCheck(string report, string path, ShotEvaluator evaluator, float aspect, ShotAnalysis analysis, Dictionary<string, object?>? pixels, float step)
         {
             Dictionary<string, object?> json = new()
             {
-                ["shot"] = evaluator.Shot.name, ["file"] = path, ["steps"] = analysis.StepCount, ["stepSeconds"] = 0.05, ["aspect"] = Math.Round(aspect, 4),
+                ["shot"] = evaluator.Shot.name, ["file"] = path, ["steps"] = analysis.StepCount, ["stepSeconds"] = Math.Round(step, 4), ["aspect"] = Math.Round(aspect, 4),
                 ["outputSeconds"] = Math.Round(evaluator.OutputDuration(), 3), ["score"] = Math.Round(analysis.Score, 3), ["issues"] = analysis.Issues,
                 ["bodies"] = new Framing(evaluator, aspect).Bodies(),
                 ["series"] = analysis.Steps.Select(step => Framing.Json(step, true)).ToList()
@@ -441,7 +442,7 @@ namespace cameraTools.Replay.Shots
                 ["issues"] = ranges.Issues, ["raysDiffer"] = differences, ["series"] = series
             };
             string report = Path.ChangeExtension(path, ".check.json");
-            WriteCheck(report, path, evaluator, aspect, analysis, pixels);
+            WriteCheck(report, path, evaluator, aspect, analysis, pixels, 0.05f);
             _jobResult = $"pixel check {evaluator.Shot.name}: {ranges.Issues.Count} pixel issues, {analysis.Issues.Count - ranges.Issues.Count} ray issues, score={analysis.Score:F2}, " +
                 $"{differences.Count} samples where rays and pixels differ by more than 0.2, {clock.Elapsed.TotalSeconds:F1}s report={report}";
         }

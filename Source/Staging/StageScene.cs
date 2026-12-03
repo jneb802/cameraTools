@@ -88,6 +88,8 @@ namespace cameraTools.Staging
         public float? Health;
         public string State = "hold";
         public string Item = "";
+        /// <summary>Items the actor carries and wears (player or humanoid): added when missing, then equipped.</summary>
+        public List<string> Gear = new();
         /// <summary>ZDO strings to keep while staged, for example {"VE_Encounter": ""} to keep a boss out of an Endgame run.</summary>
         public Dictionary<string, string> Zdo = new(StringComparer.Ordinal);
 
@@ -107,7 +109,8 @@ namespace cameraTools.Staging
                 Level = json.Value<int?>("level") ?? 1,
                 Health = json.Value<float?>("health"),
                 State = (Text(json, "state") ?? "hold").ToLowerInvariant(),
-                Item = Text(json, "item") ?? ""
+                Item = Text(json, "item") ?? "",
+                Gear = (json["gear"] as JArray ?? new JArray()).Select(g => g.Value<string>() ?? "").Where(g => g.Length > 0).ToList()
             };
             if (json["zdo"] is JObject zdo)
                 foreach (JProperty pair in zdo.Properties()) spec.Zdo[pair.Name] = pair.Value.Type == JTokenType.Null ? "" : pair.Value.ToString();
@@ -310,6 +313,28 @@ namespace cameraTools.Staging
         }
     }
 
+    /// <summary>An object a scene places: {"id", "prefab", "at": [x, z] or [x, y, z], "facing": degrees}.</summary>
+    internal sealed class StagePropSpec
+    {
+        public string Id = "";
+        public string Prefab = "";
+        public StageTarget? At;
+        public float Facing;
+
+        public static StagePropSpec Parse(JObject json)
+        {
+            StagePropSpec spec = new()
+            {
+                Id = StageActorSpec.Text(json, "id") ?? throw new ArgumentException("Every prop needs an id"),
+                Prefab = StageActorSpec.Text(json, "prefab") ?? throw new ArgumentException("Every prop needs a prefab"),
+                At = StageTarget.Parse(json["at"]),
+                Facing = json.Value<float?>("facing") ?? 0f
+            };
+            if (spec.At == null) throw new ArgumentException($"Prop {spec.Id} needs 'at'");
+            return spec;
+        }
+    }
+
     /// <summary>A scene file from BepInEx/config/cameraTools/scenes.</summary>
     internal sealed class StageScene
     {
@@ -324,6 +349,13 @@ namespace cameraTools.Staging
         public List<StageActorSpec> Actors = new();
         public List<StageAction> Actions = new();
         public List<StageGuide> Guides = new();
+        /// <summary>Objects (not creatures) the scene places, for example a chest. They carry the take tag.</summary>
+        public List<StagePropSpec> Props = new();
+        /// <summary>
+        /// The take tag written to every creature and prop the scene spawns (ZDO string <see cref="StageRunner.TakeKey"/>),
+        /// so the next clear removes them. Defaults to the scene name.
+        /// </summary>
+        public string Take = "";
 
         public static string Directory => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "cameraTools", "scenes");
 
@@ -340,6 +372,8 @@ namespace cameraTools.Staging
         public static StageScene Parse(JObject json, string fallbackName)
         {
             StageScene scene = new() { Name = StageActorSpec.Text(json, "name") ?? fallbackName, End = json.Value<float?>("end") };
+            scene.Take = StageActorSpec.Text(json, "take") ?? scene.Name;
+            foreach (JObject prop in (json["props"] as JArray ?? new JArray()).OfType<JObject>()) scene.Props.Add(StagePropSpec.Parse(prop));
             if (json["record"] is JObject record)
                 scene.Record = new StageRecord
                 {
