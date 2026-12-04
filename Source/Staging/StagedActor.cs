@@ -246,6 +246,13 @@ namespace cameraTools.Staging
 
         public void Begin(StageAction action)
         {
+            // A new move cuts the running one short: end it in the log and fire its label, so its window closes and the
+            // moves that wait for it start.
+            if (Action is StageAction running && Busy)
+            {
+                StageRunner.Instance?.Log(this, $"{running.Do} interrupted by {action.Do} after {Time.time - _actionStart:F2} s");
+                StageRunner.Instance?.ActionFinished(running);
+            }
             Action = action;
             EventLabel = action.Label;
             _actionStart = Time.time;
