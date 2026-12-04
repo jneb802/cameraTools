@@ -172,6 +172,8 @@ namespace cameraTools.Replay
 
             var path = System.IO.Path.Combine(ReplayFileIO.GetReplayDirectory(), RecordingName + ".valreplay");
             ReplayFile completed = _currentReplay;
+            // The events read the stage moments a ct_stage scene saved beside the recording.
+            completed.SourcePath = path;
             _savedFlyStatus = completed.Info.FlyStatus;
             _currentReplay = null;
             _pendingTriggers.Clear();

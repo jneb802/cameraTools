@@ -19,6 +19,10 @@ namespace cameraTools.Staging
         /// <summary>ZDO string that marks an object a scene spawned, with the scene's take tag as its value.</summary>
         public const string TakeKey = "ct_take";
         private readonly Dictionary<string, GameObject> _props = new(StringComparer.OrdinalIgnoreCase);
+        // Each actor's ZDO id from the moment it was placed, so the stage map names actors that died during the take.
+        private readonly Dictionary<string, string> _uids = new(StringComparer.OrdinalIgnoreCase);
+        // Actors within weapon reach of their opponent in the last frame (in_range fires when one comes in).
+        private readonly HashSet<string> _inRange = new(StringComparer.OrdinalIgnoreCase);
         private const float MaxSceneSeconds = 300f;
 
         public static StageRunner? Instance { get; private set; }
@@ -79,6 +83,8 @@ namespace cameraTools.Staging
             _log.Clear();
             _highlights.Clear();
             _finished.Clear();
+            _uids.Clear();
+            _inRange.Clear();
             _scene = scene;
             _start = Time.time;
             _recordAfter = "";
@@ -92,6 +98,9 @@ namespace cameraTools.Staging
                 StagedActor created = Create(spec);
                 if (created.Spawned) created.ZdoStrings[TakeKey] = scene.Take;
             }
+            // An actor placed before its opponent existed starts tracking now that every actor is placed.
+            foreach (StagedActor placed in _actors.Values)
+                if (placed != null && placed.Opponent.Length > 0 && placed.Mode == StageMode.Hold) placed.Hold(placed.Character.transform.forward);
             _props.Clear();
             foreach (StagePropSpec prop in scene.Props) _props[prop.Id] = SpawnProp(prop, scene.Take);
             if (StageGuides.Instance != null)
@@ -170,6 +179,7 @@ namespace cameraTools.Staging
                 return;
             }
             float now = SceneTime;
+            CheckRange();
             RunDue(now);
 
             bool busy = _pending.Count > 0 || _recordAfter.Length > 0 || _actors.Values.Any(a => a != null && a.Busy);
@@ -193,6 +203,43 @@ namespace cameraTools.Staging
                 Apply(action);
             }
         }
+
+        /// <summary>Fires in_range when an actor's opponent comes within the reach of the actor's weapon.</summary>
+        private void CheckRange()
+        {
+            foreach (StagedActor actor in _actors.Values)
+            {
+                if (actor == null || actor.Character == null || actor.Character.IsDead()) continue;
+                Character? opponent = actor.OpponentCharacter;
+                bool inside = opponent != null && Utils.DistanceXZ(opponent.transform.position, actor.Position) <= actor.Reach;
+                if (inside && _inRange.Add(actor.Id)) Event(actor, "in_range", $"{Utils.DistanceXZ(opponent!.transform.position, actor.Position):F1} m from {actor.Opponent}");
+                else if (!inside) _inRange.Remove(actor.Id);
+            }
+        }
+
+        /// <summary>
+        /// Something happened to an actor: logs it (and writes it to the take's highlights), and records
+        /// &lt;actor&gt;.&lt;event&gt; and &lt;label&gt;.&lt;event&gt; for the actor's current or last labelled action,
+        /// so actions waiting for either start.
+        /// </summary>
+        public void Event(StagedActor actor, string name, string detail = "")
+        {
+            float now = SceneTime;
+            Log(actor, detail.Length > 0 ? $"{name} {detail}" : name, highlight: true);
+            _finished[$"{actor.Id}.{name}"] = now;
+            if (actor.EventLabel.Length > 0) _finished[$"{actor.EventLabel}.{name}"] = now;
+        }
+
+        /// <summary>True when the label or event fired at or after scene time 'since'.</summary>
+        public bool FiredSince(string key, float since) => _finished.TryGetValue(key, out float at) && at >= since - 0.0001f;
+
+        /// <summary>The scene time a label or event last fired, or minus infinity.</summary>
+        public float EventTime(string key) => _finished.TryGetValue(key, out float at) ? at : float.NegativeInfinity;
+
+        /// <summary>A Time.time moment on the scene clock.</summary>
+        public float SceneTimeAt(float time) => time - _start;
+
+        public StagedActor? Find(string id) => _actors.TryGetValue(id, out StagedActor actor) && actor != null ? actor : null;
 
         /// <summary>Queues an action that waits for its 'after' label, outside a scene too.</summary>
         public void Queue(StageAction action)
@@ -266,7 +313,7 @@ namespace cameraTools.Staging
                 switch (action.Do)
                 {
                     case "hold":
-                        actor.Hold(action.Toward != null ? action.Toward.Ground() - actor.Position : action.Facing is float f ? StagedActor.Compass(f) : actor.Character.transform.forward);
+                        actor.HoldStill(action.Toward != null ? action.Toward.Ground() - actor.Position : action.Facing is float f ? StagedActor.Compass(f) : actor.Character.transform.forward);
                         ActionFinished(action);
                         break;
                     case "release":
@@ -314,7 +361,9 @@ namespace cameraTools.Staging
 
         public void ActionFinished(StageAction action)
         {
-            if (action.Label.Length > 0) _finished[action.Label] = SceneTime;
+            if (action.Label.Length == 0) return;
+            _finished[action.Label] = SceneTime;
+            _finished[action.Label + ".done"] = SceneTime;
         }
 
         public void ActorGone(StagedActor actor)
@@ -322,7 +371,7 @@ namespace cameraTools.Staging
             if (!_actors.TryGetValue(actor.Id, out StagedActor current) || current != actor) return;
             _actors.Remove(actor.Id);
             if (actor.Action != null) ActionFinished(actor.Action);
-            if (actor.Character != null && actor.Character.IsDead()) Log(actor, "died", highlight: true);
+            if (actor.Character != null && actor.Character.IsDead()) Event(actor, "died");
             else Log(actor, "removed");
         }
 
@@ -357,6 +406,9 @@ namespace cameraTools.Staging
                 actor = StagedActor.Attach(character, spec.Id, spawned: true);
             }
             foreach (KeyValuePair<string, string> pair in spec.Zdo) actor.ZdoStrings[pair.Key] = pair.Value;
+            actor.Opponent = spec.Opponent;
+            actor.Keep = spec.Distance;
+            if (actor.Character.GetComponent<ZNetView>() is ZNetView placed && placed.IsValid()) _uids[spec.Id] = Key(placed.GetZDO().m_uid);
             if (_actors.TryGetValue(spec.Id, out StagedActor old) && old != null && old != actor) Remove(old);
             _actors[spec.Id] = actor;
 
@@ -546,9 +598,7 @@ namespace cameraTools.Staging
         private void SaveMap()
         {
             StageMap map = new() { scene = _scene?.Name ?? "", take = _scene?.Take ?? "", sceneStart = (float)Math.Round(_start - _recordStart, 3) };
-            foreach (KeyValuePair<string, StagedActor> pair in _actors)
-                if (pair.Value != null && pair.Value.Character != null && pair.Value.Character.GetComponent<ZNetView>() is ZNetView view && view.IsValid())
-                    map.actors[pair.Key] = Key(view.GetZDO().m_uid);
+            foreach (KeyValuePair<string, string> pair in _uids) map.actors[pair.Key] = pair.Value;
             foreach (KeyValuePair<string, GameObject> pair in _props)
                 if (pair.Value != null && pair.Value.GetComponent<ZNetView>() is ZNetView view && view.IsValid())
                     map.props[pair.Key] = Key(view.GetZDO().m_uid);

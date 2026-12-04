@@ -87,6 +87,10 @@ namespace cameraTools.Staging
         public int Level = 1;
         public float? Health;
         public string State = "hold";
+        /// <summary>The actor this one fights: between moves it faces the opponent and keeps its distance.</summary>
+        public string Opponent = "";
+        /// <summary>The distance to keep from the opponent between moves; the distance when a move ends when unset.</summary>
+        public float? Distance;
         public string Item = "";
         /// <summary>Items the actor carries and wears (player or humanoid): added when missing, then equipped.</summary>
         public List<string> Gear = new();
@@ -109,6 +113,8 @@ namespace cameraTools.Staging
                 Level = json.Value<int?>("level") ?? 1,
                 Health = json.Value<float?>("health"),
                 State = (Text(json, "state") ?? "hold").ToLowerInvariant(),
+                Opponent = Text(json, "opponent") ?? "",
+                Distance = json.Value<float?>("distance"),
                 Item = Text(json, "item") ?? "",
                 Gear = (json["gear"] as JArray ?? new JArray()).Select(g => g.Value<string>() ?? "").Where(g => g.Length > 0).ToList()
             };
@@ -127,12 +133,39 @@ namespace cameraTools.Staging
     }
 
     /// <summary>
-    /// One step for one actor. It starts at scene time <see cref="T"/>, or <see cref="Delay"/> seconds after the
-    /// action labelled <see cref="After"/> finishes.
+    /// What happens to a staged actor during a fight. An action waits for one with after=&lt;actor or label&gt;.&lt;event&gt;:
+    /// the actor id names every event of that actor, an action label names the events of that action.
+    /// </summary>
+    internal static class StageEvents
+    {
+        /// <summary>windup: an attack starts. hit: its hit frame (a projectile: where it lands). blocked and parried: the
+        /// attack was blocked or parried (they belong to the attacker). staggered, recovered (an attack or a stagger
+        /// ended), arrived (a walk or a footwork move reached its point), in_range (the opponent came within the
+        /// weapon's reach), died, done (the action finished; the bare label means the same).</summary>
+        public static readonly string[] Names = { "windup", "hit", "blocked", "parried", "staggered", "recovered", "arrived", "in_range", "died", "done" };
+
+        /// <summary>Splits "thrust.hit" into ("thrust", "hit"); a key without a known event is a bare label.</summary>
+        public static (string Owner, string Event) Split(string key)
+        {
+            int dot = key.LastIndexOf('.');
+            if (dot > 0 && Names.Contains(key.Substring(dot + 1).ToLowerInvariant())) return (key.Substring(0, dot), key.Substring(dot + 1).ToLowerInvariant());
+            return (key, "");
+        }
+    }
+
+    /// <summary>
+    /// One step for one actor. It starts at scene time <see cref="T"/>, or <see cref="Delay"/> seconds after
+    /// <see cref="After"/>: a labelled action finishing, a guide trigger, or an event of an actor or an action.
     /// </summary>
     internal sealed class StageAction
     {
-        public static readonly string[] Kinds = { "hold", "walk", "face", "attack", "release", "wake", "sleep", "place", "equip", "unequip", "block", "guide", "health" };
+        public static readonly string[] Kinds =
+        {
+            "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "block", "parry", "dodge",
+            "step", "backstep", "strafe", "circle", "guide", "health"
+        };
+        /// <summary>Moves that set the feet relative to the opponent.</summary>
+        public static readonly string[] Footwork = { "step", "backstep", "strafe", "circle" };
 
         public string Actor = "";
         public string Do = "";
@@ -162,6 +195,16 @@ namespace cameraTools.Staging
         public bool Hunt = true;
         public StageTarget? Target;
         public string Item = "";
+        /// <summary>block and parry: the event that ends it, such as thrust.hit.</summary>
+        public string Until = "";
+        /// <summary>dodge, strafe and circle: left, right, back or forward, seen from the actor facing its opponent.</summary>
+        public string Side = "";
+        /// <summary>step, backstep and strafe: how far; circle: the distance to keep from the opponent.</summary>
+        public float? Metres;
+        /// <summary>circle: how far around the opponent.</summary>
+        public float Degrees = 90f;
+        /// <summary>parry, footwork and press: the actor they answer; the actor's opponent when unset.</summary>
+        public string Against = "";
         /// <summary>The health to set (do=health).</summary>
         public float? Value;
         /// <summary>A guide action: which guide, and the state to give it.</summary>
@@ -200,6 +243,11 @@ namespace cameraTools.Staging
                 Hunt = json.Value<bool?>("hunt") ?? true,
                 Target = StageTarget.Parse(json["target"]),
                 Item = StageActorSpec.Text(json, "item") ?? "",
+                Until = StageActorSpec.Text(json, "until") ?? "",
+                Side = (StageActorSpec.Text(json, "side") ?? "").ToLowerInvariant(),
+                Metres = json.Value<float?>("metres"),
+                Degrees = json.Value<float?>("degrees") ?? 90f,
+                Against = StageActorSpec.Text(json, "against") ?? "",
                 Value = json.Value<float?>("value")
             };
             if (!Kinds.Contains(action.Do)) throw new ArgumentException($"'do' is one of {string.Join(", ", Kinds)}, not '{action.Do}'");
@@ -234,6 +282,18 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"{action.Name}: health needs value=<health of 1 or more>");
             if ((action.Do == "equip" || action.Do == "unequip") && action.Item.Length == 0)
                 throw new ArgumentException($"{action.Name}: {action.Do} needs 'item'");
+            if (action.Do == "block" && json["hold"] != null)
+                throw new ArgumentException($"{action.Name}: block has no fixed hold; it ends on an event: until=<actor or label>.<event>, such as until=thrust.hit");
+            if (action.Do == "block" && action.Until.Length == 0)
+                throw new ArgumentException($"{action.Name}: block needs until=<actor or label>.<event>, such as until=thrust.hit");
+            if (action.Do == "dodge" && action.Side.Length == 0) action.Side = "back";
+            if (action.Do == "strafe" && action.Side != "left" && action.Side != "right")
+                throw new ArgumentException($"{action.Name}: strafe needs side=left or side=right");
+            if (action.Do == "circle" && action.Side.Length == 0) action.Side = "left";
+            if ((action.Do == "dodge" || action.Do == "circle") && !new[] { "left", "right", "back", "forward" }.Contains(action.Side))
+                throw new ArgumentException($"{action.Name}: side is left, right, back or forward");
+            if (action.Metres is float metres && (metres <= 0f || metres > 20f))
+                throw new ArgumentException($"{action.Name}: metres is above 0 and at most 20");
             return action;
         }
 
@@ -277,6 +337,11 @@ namespace cameraTools.Staging
             if (Toward != null) parts.Add("toward " + Toward);
             if (Target != null) parts.Add("target " + Target);
             if (Item.Length > 0) parts.Add(Item);
+            if (Side.Length > 0) parts.Add(Side);
+            if (Metres is float metres) parts.Add(metres.ToString("F1", CultureInfo.InvariantCulture) + " m");
+            if (Do == "circle") parts.Add(Degrees.ToString("F0", CultureInfo.InvariantCulture) + " degrees");
+            if (Against.Length > 0) parts.Add("against " + Against);
+            if (Until.Length > 0) parts.Add("until " + Until);
             if (Value is float health) parts.Add(health.ToString("F0", CultureInfo.InvariantCulture));
             return string.Join(" ", parts);
         }
@@ -404,14 +469,27 @@ namespace cameraTools.Staging
                 if (!guideIds.Add(guide.Id)) throw new ArgumentException($"Two guides are called {guide.Id}");
             HashSet<string> labels = new(scene.Actions.Where(a => a.Label.Length > 0).Select(a => a.Label)
                 .Concat(scene.Guides.Where(g => g.On.Length > 0).Select(g => g.On)), StringComparer.OrdinalIgnoreCase);
+            bool Known(string key)
+            {
+                if (labels.Contains(key)) return true;
+                (string owner, string evt) = StageEvents.Split(key);
+                return evt.Length > 0 && (labels.Contains(owner) || ids.Contains(owner) || string.Equals(owner, StageRunner.PlayerId, StringComparison.OrdinalIgnoreCase));
+            }
+            foreach (StageActorSpec actor in scene.Actors)
+                if (actor.Opponent.Length > 0 && !ids.Contains(actor.Opponent) && !string.Equals(actor.Opponent, StageRunner.PlayerId, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException($"Actor {actor.Id} fights {actor.Opponent}, which the scene does not have");
             foreach (StageAction action in scene.Actions)
             {
+                if (action.Until.Length > 0 && !Known(action.Until))
+                    throw new ArgumentException($"Action {action.Name} lasts until '{action.Until}', which is not a label or <actor or label>.<{string.Join("|", StageEvents.Names)}>");
+                if (action.Against.Length > 0 && !ids.Contains(action.Against) && !string.Equals(action.Against, StageRunner.PlayerId, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException($"Action {action.Name} answers {action.Against}, which the scene does not have");
                 if (action.IsGuide && !guideIds.Contains(action.Guide))
                     throw new ArgumentException($"Action {action.Name} changes guide {action.Guide}, which the scene does not have");
                 if (!action.IsGuide && !ids.Contains(action.Actor) && !string.Equals(action.Actor, StageRunner.PlayerId, StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException($"Action {action.Name} names actor {action.Actor}, which the scene does not have");
-                if (action.After.Length > 0 && !labels.Contains(action.After))
-                    throw new ArgumentException($"Action {action.Name} waits for '{action.After}', which no action or guide trigger is labelled");
+                if (action.After.Length > 0 && !Known(action.After))
+                    throw new ArgumentException($"Action {action.Name} waits for '{action.After}', which is not a label or <actor or label>.<{string.Join("|", StageEvents.Names)}>");
             }
             if (scene.Record?.After is string recordAfter && recordAfter.Length > 0 && !labels.Contains(recordAfter))
                 throw new ArgumentException($"The recording waits for '{recordAfter}', which no action or guide trigger is labelled");

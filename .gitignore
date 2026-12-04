@@ -33,3 +33,4 @@ logoutput.log
 *.temp
 
 CLAUDE.md
+__pycache__/
