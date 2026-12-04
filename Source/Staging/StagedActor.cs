@@ -6,13 +6,14 @@ using UnityEngine;
 
 namespace cameraTools.Staging
 {
-    internal enum StageMode { Free, Hold, Sleep, Walk, Face, Attack, Block }
+    internal enum StageMode { Free, Hold, Track, Sleep, Walk, Face, Attack, Block, Parry, Dodge, Footwork }
 
     /// <summary>
     /// Drives one staged creature or the player. A creature's own AI is replaced while it is staged
     /// (StageAIPatch calls <see cref="StepCreature"/> in its place); it moves with the game's own path finding and
     /// controls, so walk, run and attack animations play as in normal play. The player is driven through
     /// Player.SetControls with its PlayerController turned off, the same input path a person uses.
+    /// An actor with an opponent tracks it between moves: it faces the opponent and keeps its distance.
     /// </summary>
     internal sealed class StagedActor : MonoBehaviour
     {
@@ -22,6 +23,14 @@ namespace cameraTools.Staging
         private const float AttackStartTimeout = 3f;
         private const float FaceTimeout = 2f;
         private const float FaceTolerance = 1f;
+        /// <summary>A block that becomes a parry must be raised less than 0.25 s before the hit (Humanoid.BlockAttack).
+        /// The raise blends in over 0.1 s, so the parry raises it this long before the hit the move table predicts.</summary>
+        private const float ParryLead = 0.12f;
+        /// <summary>The hit lands this much after the clip's hit event: the attack state's blend in and one sample.</summary>
+        private const float HitLag = 0.03f;
+        /// <summary>Tracking never lets the opponent come closer than this.</summary>
+        private const float MinGap = 1.1f;
+        private const float BlockTimeout = 10f;
 
         private static readonly Dictionary<BaseAI, StagedActor> ByAI = new();
 
@@ -32,6 +41,16 @@ namespace cameraTools.Staging
         public StageMode Mode = StageMode.Hold;
         public StageAction? Action;
         public bool Spawned;
+        /// <summary>The actor this one fights (ct_stage scene actor 'opponent').</summary>
+        public string Opponent = "";
+        /// <summary>The distance to keep from the opponent between moves; unset keeps the distance a move ends at.</summary>
+        public float? Keep;
+        /// <summary>The label of the last action begun: its events are also recorded as &lt;label&gt;.&lt;event&gt;.</summary>
+        public string EventLabel = "";
+        /// <summary>When the actor's last attack started, the item that made it and its animation trigger.</summary>
+        public float WindupTime = -1f;
+        public string WindupItem = "";
+        public string WindupTrigger = "";
         /// <summary>
         /// ZDO strings kept at these values while staged. Other mods can tag a creature a moment after it spawns (an
         /// Endgame room tags every creature that starts inside it with its run), so the values are checked every step.
@@ -49,6 +68,16 @@ namespace cameraTools.Staging
         private bool _attackStarted;
         private float _actionStart;
         private PlayerController? _controller;
+        private bool _busyBefore;
+        private float _keep;
+        // Footwork and dodge: where the feet go; circle: the angle travelled so far.
+        private Vector3 _target;
+        private Vector3 _direction;
+        private float _travelled;
+        private bool _seen;
+        // Parry: when to raise the shield, and when the hit is due.
+        private float _raiseAt;
+        private float _hitAt;
 
         private void KeepZdoStrings()
         {
@@ -62,6 +91,8 @@ namespace cameraTools.Staging
 
         public static StagedActor? Of(BaseAI ai) => ByAI.TryGetValue(ai, out StagedActor actor) ? actor : null;
 
+        public static StagedActor? Of(Character? character) => character != null ? character.GetComponent<StagedActor>() : null;
+
         public static StagedActor Attach(Character character, string id, bool spawned)
         {
             StagedActor actor = character.gameObject.GetComponent<StagedActor>() ?? character.gameObject.AddComponent<StagedActor>();
@@ -72,11 +103,27 @@ namespace cameraTools.Staging
             actor.Spawned = spawned;
             if (actor.AI != null) ByAI[actor.AI] = actor;
             if (!actor.IsPlayer) StageHooks.Notify(character, true);
-            actor.Hold(character.transform.forward);
+            actor.HoldStill(character.transform.forward);
             return actor;
         }
 
         public Vector3 Position => Character.transform.position;
+
+        /// <summary>The opponent, while it is alive.</summary>
+        public Character? OpponentCharacter
+        {
+            get
+            {
+                if (Opponent.Length == 0) return null;
+                Character? found = StageRunner.FindActorCharacter(Opponent);
+                return found != null && !found.IsDead() ? found : null;
+            }
+        }
+
+        /// <summary>The reach of the actor's weapon: how far its attack lands.</summary>
+        public float Reach => Character is Humanoid humanoid && humanoid.GetCurrentWeapon() is ItemDrop.ItemData weapon
+            ? weapon.m_shared.m_attack.m_attackRange
+            : 2f;
 
         private void OnDestroy()
         {
@@ -85,13 +132,58 @@ namespace cameraTools.Staging
             StageRunner.Instance?.ActorGone(this);
         }
 
+        private void Event(string name, string detail = "") => StageRunner.Instance?.Event(this, name, detail);
+
+        /// <summary>recovered: an attack or a stagger has ended.</summary>
+        private void Update()
+        {
+            if (Character == null || Mode == StageMode.Free) return;
+            bool busy = Character.InAttack() || Character.IsStaggering();
+            if (_busyBefore && !busy && !Character.IsDead()) Event("recovered");
+            _busyBefore = busy;
+        }
+
+        // ---- events from the game (StageEventPatches, HitCapture) ----
+
+        /// <summary>An attack reached its hit frame. A projectile's hit is where it lands, so a bow's release is not one.</summary>
+        public void HitFrame(Attack attack)
+        {
+            if (attack.m_attackProjectile == null) Event("hit", WindupItem);
+        }
+
+        public void ProjectileLanded() => Event("hit", WindupItem + " lands");
+
+        public void Staggered() => Event("staggered");
+
+        /// <summary>This actor's attack met a block.</summary>
+        public void Blocked(bool parried, string by) => Event(parried ? "parried" : "blocked", "by " + by);
+
         // ---- state changes ----
 
+        /// <summary>Rest between moves: with a living opponent the actor tracks it, otherwise it holds still.</summary>
         public void Hold(Vector3? look)
         {
+            if (OpponentCharacter != null) Track();
+            else HoldStill(look);
+        }
+
+        /// <summary>Stands still facing 'look' (the hold action): no tracking.</summary>
+        public void HoldStill(Vector3? look)
+        {
+            SetBlocking(false);
             Mode = StageMode.Hold;
             Action = null;
             _look = Flat(look);
+            TakeControls();
+        }
+
+        private void Track()
+        {
+            SetBlocking(false);
+            Mode = StageMode.Track;
+            Action = null;
+            Character? opponent = OpponentCharacter;
+            _keep = Keep ?? Mathf.Clamp(opponent != null ? Utils.DistanceXZ(opponent.transform.position, Position) : 2f, MinGap, 30f);
             TakeControls();
         }
 
@@ -111,6 +203,7 @@ namespace cameraTools.Staging
         /// <summary>Gives the actor back to its own AI (or the player back to the person playing).</summary>
         public void Release(bool hunt, Character? target)
         {
+            SetBlocking(false);
             Mode = StageMode.Free;
             Action = null;
             if (IsPlayer)
@@ -153,44 +246,156 @@ namespace cameraTools.Staging
 
         public void Begin(StageAction action)
         {
+            // A new move cuts the running one short: end it in the log and fire its label, so its window closes and the
+            // moves that wait for it start.
+            if (Action is StageAction running && Busy)
+            {
+                StageRunner.Instance?.Log(this, $"{running.Do} interrupted by {action.Do} after {Time.time - _actionStart:F2} s");
+                StageRunner.Instance?.ActionFinished(running);
+            }
             Action = action;
+            EventLabel = action.Label;
             _actionStart = Time.time;
             _index = 0;
             _pauseUntil = 0f;
             _waitingForEnd = false;
             _nextStart = 0f;
+            _seen = false;
+            _travelled = 0f;
+            SetBlocking(false);
             switch (action.Do)
             {
                 case "walk":
                     action.ResolvePath();
                     Mode = StageMode.Walk;
                     StartLeg();
-                    TakeControls();
                     break;
                 case "face":
                     Mode = StageMode.Face;
                     _look = Flat(action.Toward != null ? action.Toward.Ground() - Position : Compass(action.Facing ?? 0f));
                     _deadline = Time.time + FaceTimeout;
-                    TakeControls();
                     break;
                 case "attack":
+                case "press":
                     if (!IsPlayer && Character is not Humanoid) throw new InvalidOperationException($"{Id} is not a humanoid creature and has no weapons to attack with");
+                    if (action.Toward == null && Against(action) is string foe) action.Toward = new StageTarget { Name = foe };
+                    if (action.Do == "press" && action.Toward?.Character == null) throw new InvalidOperationException($"{Id}: press needs an opponent or against=<actor> to walk in on");
                     Mode = StageMode.Attack;
                     _deadline = Time.time + AttackStartTimeout;
-                    TakeControls();
                     break;
                 case "block":
-                    if (!IsPlayer) throw new InvalidOperationException("Only the player can block on cue");
+                    if (!IsPlayer && Character is not Humanoid) throw new InvalidOperationException($"{Id} is not a humanoid creature and cannot block");
                     Mode = StageMode.Block;
-                    _deadline = Time.time + action.Hold;
-                    TakeControls();
+                    // A creature plays its own block clip when its controller has one (the Charred: trigger 'block').
+                    if (!IsPlayer) Character.m_zanim.SetTrigger("block");
+                    SetBlocking(true);
+                    _deadline = Time.time + BlockTimeout;
+                    break;
+                case "parry":
+                    if (!IsPlayer) throw new InvalidOperationException("Only the player parries (a timed block); a creature blocks with do=block");
+                    if (Against(action) == null) throw new InvalidOperationException($"{Id}: parry needs an opponent or against=<actor>");
+                    Mode = StageMode.Parry;
+                    _raiseAt = -1f;
+                    _hitAt = -1f;
+                    _deadline = Time.time + 4f;
+                    break;
+                case "dodge":
+                    if (!IsPlayer) throw new InvalidOperationException("Only the player dodges");
+                    Mode = StageMode.Dodge;
+                    _direction = SideDirection(action.Side);
+                    _deadline = Time.time + 2f;
+                    break;
+                case "step":
+                case "backstep":
+                case "strafe":
+                case "circle":
+                    Mode = StageMode.Footwork;
+                    StartFootwork(action);
                     break;
                 default:
                     throw new InvalidOperationException($"{action.Do} is not a running action");
             }
+            TakeControls();
         }
 
-        public bool Busy => Mode == StageMode.Walk || Mode == StageMode.Face || Mode == StageMode.Attack || Mode == StageMode.Block;
+        public bool Busy => Mode is StageMode.Walk or StageMode.Face or StageMode.Attack or StageMode.Block or StageMode.Parry or StageMode.Dodge or StageMode.Footwork;
+
+        /// <summary>The actor a move answers: the action's 'against', else the actor's opponent; null when neither is alive.</summary>
+        private string? Against(StageAction action)
+        {
+            string id = action.Against.Length > 0 ? action.Against : Opponent;
+            return id.Length > 0 && StageRunner.FindActorCharacter(id) is Character found && !found.IsDead() ? id : null;
+        }
+
+        private Character? AgainstCharacter(StageAction action) => Against(action) is string id ? StageRunner.FindActorCharacter(id) : null;
+
+        /// <summary>A flat unit direction for left, right, back or forward, seen from the actor facing what it answers.</summary>
+        private Vector3 SideDirection(string side)
+        {
+            Character? foe = Action != null ? AgainstCharacter(Action) : OpponentCharacter;
+            Vector3 forward = Flat(foe != null ? foe.transform.position - Position : Character.transform.forward) ?? Vector3.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, forward);
+            return side switch { "left" => -right, "right" => right, "forward" => forward, _ => -forward };
+        }
+
+        private void StartFootwork(StageAction action)
+        {
+            Character? foe = AgainstCharacter(action);
+            if (foe == null && action.Do != "step") throw new InvalidOperationException($"{Id}: {action.Do} needs an opponent or against=<actor>");
+            float metres = action.Metres ?? 1f;
+            switch (action.Do)
+            {
+                case "step":
+                    _direction = SideDirection("forward");
+                    // Never closer than MinGap to what it steps toward.
+                    float room = foe != null ? Utils.DistanceXZ(foe.transform.position, Position) - MinGap : metres;
+                    _target = Position + _direction * Mathf.Clamp(metres, 0f, Mathf.Max(0f, room));
+                    break;
+                case "backstep":
+                    _direction = SideDirection("back");
+                    _target = Position + _direction * metres;
+                    break;
+                case "strafe":
+                    _direction = SideDirection(action.Side);
+                    _target = Position + _direction * metres;
+                    break;
+                case "circle":
+                    _target = Position;
+                    break;
+            }
+            _deadline = Time.time + 4f + (action.Do == "circle" ? action.Degrees / 45f : metres);
+        }
+
+        /// <summary>The point the feet go next. A circle keeps its distance around the opponent, 30 degrees ahead at a time.</summary>
+        private Vector3 FootworkPoint(StageAction action)
+        {
+            if (action.Do != "circle") return _target;
+            Character foe = AgainstCharacter(action)!;
+            Vector3 offset = Position - foe.transform.position;
+            offset.y = 0f;
+            float radius = action.Metres ?? Mathf.Max(offset.magnitude, MinGap);
+            float sign = action.Side == "right" ? -1f : 1f;
+            float ahead = Mathf.Min(30f, action.Degrees - _travelled);
+            return foe.transform.position + Quaternion.AngleAxis(sign * ahead, Vector3.up) * offset.normalized * radius;
+        }
+
+        /// <summary>True when the footwork move is over. Records the angle a circle has travelled.</summary>
+        private bool FootworkDone(StageAction action, float arrive)
+        {
+            if (action.Do == "circle")
+            {
+                Character? foe = AgainstCharacter(action);
+                if (foe == null) return true;
+                Vector3 now = Position - foe.transform.position;
+                Vector3 before = _target - foe.transform.position;
+                now.y = 0f;
+                before.y = 0f;
+                _travelled += Vector3.Angle(before, now);
+                _target = Position;
+                return _travelled >= action.Degrees - 3f;
+            }
+            return Utils.DistanceXZ(_target, Position) < arrive || Vector3.Dot(_target - Position, _direction) < 0f;
+        }
 
         // ---- creature steps (called from the AI update in place of the creature's own AI) ----
 
@@ -205,6 +410,9 @@ namespace cameraTools.Staging
                 case StageMode.Hold:
                     AI.StopMoving();
                     if (_look is Vector3 look && !Character.InAttack()) AI.LookTowards(look);
+                    break;
+                case StageMode.Track:
+                    StepCreatureTrack();
                     break;
                 case StageMode.Face:
                     AI.StopMoving();
@@ -221,7 +429,41 @@ namespace cameraTools.Staging
                 case StageMode.Attack:
                     StepCreatureAttack();
                     break;
+                case StageMode.Block:
+                    AI.StopMoving();
+                    if (OpponentCharacter is Character foe) AI.LookTowards(Flat(foe.transform.position - Position) ?? Character.transform.forward);
+                    if (UntilFired() || Time.time > _deadline) Finish("block done", null);
+                    break;
+                case StageMode.Footwork:
+                {
+                    // A creature has no strafe or backstep clip (the Charred's controller has only walk, run and turn):
+                    // it turns and walks to the point, then faces what it answers.
+                    StageAction action = Action!;
+                    if (FootworkDone(action, 0.4f) || Time.time > _deadline)
+                    {
+                        Finish(Time.time > _deadline ? "stuck" : "arrived", AgainstCharacter(action) is Character answered ? answered.transform.position - Position : null);
+                        break;
+                    }
+                    AI.MoveTowards((FootworkPoint(action) - Position).normalized, action.Pace != "walk");
+                    break;
+                }
             }
+        }
+
+        private void StepCreatureTrack()
+        {
+            Character? foe = OpponentCharacter;
+            if (foe == null)
+            {
+                HoldStill(Character.transform.forward);
+                return;
+            }
+            Vector3 to = foe.transform.position - Position;
+            float distance = Utils.DistanceXZ(foe.transform.position, Position);
+            if (Keep == null) _keep = Mathf.Max(MinGap, Mathf.Min(_keep, distance));
+            if (!Character.InAttack()) AI!.LookTowards(Flat(to) ?? Character.transform.forward);
+            if (distance > _keep + 0.6f && !Character.InAttack()) AI!.MoveTowards(to.normalized, false);
+            else AI!.StopMoving();
         }
 
         private void StepCreatureWalk(float dt)
@@ -260,18 +502,23 @@ namespace cameraTools.Staging
             Humanoid humanoid = (Humanoid)Character;
             Vector3? aim = action.Toward?.AimPoint();
             if (aim is Vector3 aimPoint) AI!.LookAt(aimPoint);
-            AI!.StopMoving();
             if (_waitingForEnd)
             {
+                AI!.StopMoving();
                 if (Character.InAttack()) return;
                 _waitingForEnd = false;
                 _nextStart = Time.time + action.Gap;
                 _deadline = _nextStart + AttackStartTimeout;
             }
-            if (Time.time < _nextStart) return;
+            if (Time.time < _nextStart)
+            {
+                AI!.StopMoving();
+                return;
+            }
             int total = action.Attacks.Count > 0 ? action.Attacks.Count : action.Count;
             if (_index >= total)
             {
+                AI!.StopMoving();
                 Finish("attacks done", aim is Vector3 a ? a - Position : null);
                 return;
             }
@@ -287,11 +534,19 @@ namespace cameraTools.Staging
                 }
                 if (humanoid.GetCurrentWeapon() != item) humanoid.EquipItem(item, triggerEquipEffects: false);
             }
-            if (aim is Vector3 target && !AI.IsLookingAt(target, 20f) && Time.time < _deadline - AttackStartTimeout * 0.5f) return;
             Character? victim = action.Toward?.Character;
+            // press: walk in until the next attack reaches.
+            if (action.Do == "press" && victim != null && Utils.DistanceXZ(victim.transform.position, Position) > Reach * 0.8f)
+            {
+                AI!.MoveTowards((victim.transform.position - Position).normalized, true);
+                _deadline = Time.time + AttackStartTimeout;
+                return;
+            }
+            AI!.StopMoving();
+            if (aim is Vector3 target && !AI.IsLookingAt(target, 20f) && Time.time < _deadline - AttackStartTimeout * 0.5f) return;
             if (humanoid.StartAttack(victim, false))
             {
-                StageRunner.Instance?.Log(this, $"attack {AttackName(humanoid)} started");
+                Windup(humanoid);
                 _index++;
                 _waitingForEnd = true;
                 return;
@@ -305,6 +560,16 @@ namespace cameraTools.Staging
             }
         }
 
+        /// <summary>An attack started: records what it is, for a parry that answers it, and fires windup.</summary>
+        private void Windup(Humanoid humanoid)
+        {
+            WindupTime = Time.time;
+            WindupItem = AttackName(humanoid);
+            Attack? attack = humanoid.m_currentAttack;
+            WindupTrigger = attack == null ? "" : attack.m_attackChainLevels > 1 ? attack.m_attackAnimation + attack.m_currentAttackCainLevel : attack.m_attackAnimation;
+            Event("windup", $"{WindupItem} {WindupTrigger}");
+        }
+
         // ---- player steps ----
 
         private void FixedUpdate()
@@ -312,20 +577,37 @@ namespace cameraTools.Staging
             KeepZdoStrings();
             if (!IsPlayer || Mode == StageMode.Free || Character is not Player player || player != Player.m_localPlayer) return;
             Vector3 move = Vector3.zero;
-            bool attack = false, attackHold = false, secondary = false, secondaryHold = false, block = false, run = false;
+            bool attack = false, attackHold = false, secondary = false, secondaryHold = false, block = false, run = false, dodge = false;
             switch (Mode)
             {
                 case StageMode.Hold:
                     if (_look is Vector3 look) player.SetLookDir(look);
                     break;
+                case StageMode.Track:
+                {
+                    Character? foe = OpponentCharacter;
+                    if (foe == null)
+                    {
+                        HoldStill(player.transform.forward);
+                        break;
+                    }
+                    TurnToward(player, foe.transform.position - Position);
+                    float distance = Utils.DistanceXZ(foe.transform.position, Position);
+                    if (Keep == null) _keep = Mathf.Max(MinGap, Mathf.Min(_keep, distance));
+                    player.SetWalk(true);
+                    if (distance > _keep + 0.5f) move = Vector3.forward;
+                    else if (distance < Mathf.Min(_keep, MinGap) - 0.2f || (Keep != null && distance < _keep - 0.5f))
+                    {
+                        // Giving ground with the shield up keeps the player facing the opponent while the feet move back.
+                        move = Vector3.back;
+                        block = true;
+                    }
+                    break;
+                }
                 case StageMode.Face:
                     if (_look is Vector3 face)
                     {
-                        player.SetLookDir(face);
-                        // Turn at the character's turn speed, as the game turns a walking player; a snap shows as a jump in the replay.
-                        Quaternion target = Quaternion.LookRotation(face);
-                        player.transform.rotation = Quaternion.RotateTowards(player.transform.rotation, target, player.m_turnSpeed * Time.fixedDeltaTime);
-                        if (Quaternion.Angle(player.transform.rotation, target) > FaceTolerance && Time.time < _deadline) break;
+                        if (TurnToward(player, face) > FaceTolerance && Time.time < _deadline) break;
                     }
                     Finish("facing", _look);
                     break;
@@ -356,7 +638,14 @@ namespace cameraTools.Staging
                 case StageMode.Attack:
                 {
                     StageAction action = Action!;
+                    Character? victim = action.Toward?.Character;
                     if (action.Toward != null) player.SetLookDir((action.Toward.AimPoint() - player.GetEyePoint()).normalized);
+                    // press: walk in while the swings come, so each one still reaches.
+                    if (action.Do == "press" && victim != null && Utils.DistanceXZ(victim.transform.position, Position) > Reach * 0.8f)
+                    {
+                        player.SetWalk(false);
+                        move = Vector3.forward;
+                    }
                     if (Time.time < _nextStart) break;
                     if (_index >= action.Count)
                     {
@@ -379,6 +668,7 @@ namespace cameraTools.Staging
                     {
                         _attackStarted = true;
                         StageRunner.Instance?.Log(this, $"{kind} attack {_index + 1}/{action.Count} started after {Time.time - _pressStart:F2} s");
+                        Windup(player);
                     }
                     bool timedOut = !_attackStarted && Time.time - _pressStart > AttackStartTimeout;
                     if (timedOut) StageRunner.Instance?.Log(this, $"{kind} attack {_index + 1}/{action.Count} did not start in {AttackStartTimeout:F0} s");
@@ -393,12 +683,113 @@ namespace cameraTools.Staging
                     break;
                 }
                 case StageMode.Block:
-                    if (Action!.Toward != null) player.SetLookDir((Action.Toward.AimPoint() - player.GetEyePoint()).normalized);
+                    if (Action!.Toward != null) TurnToward(player, Action.Toward.Ground() - Position);
+                    else if (OpponentCharacter is Character blocking) TurnToward(player, blocking.transform.position - Position);
                     block = true;
-                    if (Time.time > _deadline) Finish("block done", null);
+                    if (UntilFired() || Time.time > _deadline) Finish("block done", null);
                     break;
+                case StageMode.Parry:
+                    block = StepParry(player);
+                    break;
+                case StageMode.Dodge:
+                {
+                    if (OpponentCharacter is Character foe) player.SetLookDir(Flat(foe.transform.position - Position) ?? player.transform.forward);
+                    if (!_seen)
+                    {
+                        if (player.InDodge()) _seen = true;
+                        else
+                        {
+                            move = Local(player, _direction);
+                            dodge = true;
+                        }
+                    }
+                    else if (!player.InDodge()) Finish("dodged", OpponentCharacter is Character after ? after.transform.position - Position : null);
+                    if (Time.time > _deadline) Finish(_seen ? "dodged" : "dodge did not start", null);
+                    break;
+                }
+                case StageMode.Footwork:
+                {
+                    StageAction action = Action!;
+                    Character? foe = AgainstCharacter(action);
+                    if (FootworkDone(action, 0.15f) || Time.time > _deadline)
+                    {
+                        Finish(Time.time > _deadline ? "stuck" : "arrived", foe != null ? foe.transform.position - Position : null);
+                        break;
+                    }
+                    // Facing the opponent with the shield raised, the player's feet play its strafe and backstep clips.
+                    if (foe != null) player.SetLookDir(Flat(foe.transform.position - Position) ?? player.transform.forward);
+                    player.SetWalk(action.Pace == "walk");
+                    move = Local(player, FootworkPoint(action) - Position);
+                    block = foe != null;
+                    break;
+                }
             }
-            player.SetControls(move, attack, attackHold, secondary, secondaryHold, block, block, false, false, run, false);
+            player.SetControls(move, attack, attackHold, secondary, secondaryHold, block, block, false, false, run, false, dodge);
+        }
+
+        /// <summary>
+        /// The parry: faces the attacker, raises the shield ParryLead seconds before the hit the move table predicts for
+        /// the attack it is making, and lowers it after the hit. With no prediction (a bow), it blocks until the hit.
+        /// </summary>
+        private bool StepParry(Player player)
+        {
+            StageAction action = Action!;
+            string id = Against(action) ?? "";
+            StagedActor? foe = StageRunner.Instance?.Find(id);
+            Character? attacker = foe != null ? foe.Character : null;
+            if (attacker != null) TurnToward(player, attacker.transform.position - Position);
+            if (_raiseAt < 0f && foe != null && attacker != null && attacker.InAttack() && foe.WindupTime >= _actionStart - 2f)
+            {
+                float? hit = MoveTable.HitTime(attacker, foe.WindupItem, foe.WindupTrigger);
+                _hitAt = hit is float seconds ? foe.WindupTime + seconds + HitLag : -1f;
+                _raiseAt = hit != null ? _hitAt - ParryLead : Time.time;
+                _deadline = (hit != null ? _hitAt : Time.time + 3f) + 1f;
+                StageRunner.Instance?.Log(this, hit != null
+                    ? $"parry: {foe.WindupItem} hits in {_hitAt - Time.time:F2} s; shield up in {_raiseAt - Time.time:F2} s"
+                    : $"parry: the move table has no hit time for {foe.WindupItem}; blocking until it hits");
+            }
+            // The shield stays up 0.2 s after the hit, so the block reads; until=<event> ends it on that event instead.
+            StageRunner? runner = StageRunner.Instance;
+            bool landed = runner != null && runner.FiredSince($"{id}.hit", runner.SceneTimeAt(_actionStart)) && runner.SceneTime > runner.EventTime($"{id}.hit") + 0.2f;
+            if (landed || UntilFired())
+            {
+                Finish("parry done", attacker != null ? attacker.transform.position - Position : null);
+                return false;
+            }
+            if (Time.time > _deadline)
+            {
+                Finish(_raiseAt < 0f ? "no attack to parry" : "parry done", null);
+                return false;
+            }
+            return _raiseAt >= 0f && Time.time >= _raiseAt;
+        }
+
+        private bool UntilFired() => Action != null && Action.Until.Length > 0 && StageRunner.Instance != null && StageRunner.Instance.FiredSince(Action.Until, StageRunner.Instance.SceneTimeAt(_actionStart));
+
+        /// <summary>Turns the player toward a direction at its turn speed, as the game turns a walking player (a snap
+        /// shows as a jump in the replay). Returns the angle still to turn.</summary>
+        private static float TurnToward(Player player, Vector3 direction)
+        {
+            if (Flat(direction) is not Vector3 flat) return 0f;
+            player.SetLookDir(flat);
+            Quaternion target = Quaternion.LookRotation(flat);
+            player.transform.rotation = Quaternion.RotateTowards(player.transform.rotation, target, player.m_turnSpeed * Time.fixedDeltaTime);
+            return Quaternion.Angle(player.transform.rotation, target);
+        }
+
+        /// <summary>A world direction as the player's move input: x right and z forward of where it looks.</summary>
+        private static Vector3 Local(Player player, Vector3 world)
+        {
+            if (Flat(world) is not Vector3 flat) return Vector3.zero;
+            Vector3 forward = Flat(player.GetLookDir()) ?? player.transform.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, forward);
+            return new Vector3(Vector3.Dot(flat, right), 0f, Vector3.Dot(flat, forward));
+        }
+
+        /// <summary>A humanoid blocks with its shield or weapon while this is on (Character.m_blocking).</summary>
+        private void SetBlocking(bool on)
+        {
+            if (!IsPlayer && Character is Humanoid && Character.m_blocking != on) Character.m_blocking = on;
         }
 
         private void TakeControls()
@@ -467,6 +858,7 @@ namespace cameraTools.Staging
             StageAction? action = Action;
             if (action == null) return;
             StageRunner.Instance?.Log(this, $"{action.Do} {result} after {Time.time - _actionStart:F2} s");
+            if (result == "arrived") Event("arrived");
             if (action.Do == "walk" && action.Then == "release") Release(action.Hunt, action.Target?.Character);
             else Hold(look ?? Character.transform.forward);
             StageRunner.Instance?.ActionFinished(action);
@@ -505,6 +897,7 @@ namespace cameraTools.Staging
             {
                 StageMode.Walk when Action != null => $" point={_index + 1}/{Action.Points.Count}",
                 StageMode.Attack when Action != null => $" attack={_index}/{(Action.Attacks.Count > 0 ? Action.Attacks.Count : Action.Count)}",
+                StageMode.Track => $" opponent={Opponent} keep={_keep.ToString("F1", ci)}",
                 _ => ""
             };
             string sleeping = AI is MonsterAI monster && monster.IsSleeping() ? " sleeping" : "";

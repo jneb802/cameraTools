@@ -534,7 +534,21 @@ ct_stage do player attack count=3 toward=c1                       # a three-swin
 ct_stage do c1 release target=player                              # back to its own AI, hunting the player
 ```
 
-Actions (`ct_stage do <id|player> <action> [key=value ...]`); with `after=<label>` [`delay=s`] the action waits for that label, from a guide trigger or a labelled action:
+Actions (`ct_stage do <id|player> <action> [key=value ...]`); with `after=<trigger>` [`delay=s`] the action waits for that trigger. A trigger is a label (a guide trigger, or a labelled action when it finishes; it also fires as `<label>.done`) or a fight event, `<label>.<event>` or `<actor>.<event>`:
+
+| Event | Fires when |
+|---|---|
+| `windup` | the actor's attack starts |
+| `hit` | the attack's hit frame (from the game), or the actor's projectile lands |
+| `blocked`, `parried` | the actor's attack is blocked, or parried, by its target |
+| `staggered` | the actor starts a stagger |
+| `arrived` | a walk or footwork move ends at its point |
+| `in_range` | the actor comes within its weapon reach of its opponent |
+| `recovered` | an attack or stagger of the actor ends |
+| `died` | the actor dies |
+| `done` | the labelled action finishes |
+
+Each event goes to `ct_stage log`, to the take's highlights and to the replay's `events.json` (type `stage`).
 
 | Action | Does | Keys |
 |---|---|---|
@@ -542,7 +556,13 @@ Actions (`ct_stage do <id|player> <action> [key=value ...]`); with `after=<label
 | `walk` | walk the points in order, then hold (or release) | `points` (`x,z;x,y,z`), `path` (a path marker: its waypoints and their holds), `to` (an actor, marker or point to finish at, followed while it moves), `stop` (metres short of `to`: 1.5 for an actor, else 0), `pace` (`walk`, `run`, `sprint`), `toward` (face at the end), `then` (`hold`, `release`) |
 | `face` | turn to `toward` or `facing` | `toward`, `facing` |
 | `attack` | creature: the named attacks in order, each after the previous ends plus `gap`; player: `count` swings, each pressed `gap` after the previous one starts and held until the game starts it, so a combo chains | `attacks` (names from `ct_stage attacks`), `count`, `gap` (0.3), `hold` (seconds to hold the button, for charged attacks), `secondary`, `toward` |
-| `block` | the player blocks for `hold` seconds | `hold`, `toward` |
+| `press` | `attack`, but first walks into weapon reach of the target (default: the opponent) | as `attack` |
+| `block` | raise the shield (a creature plays its block) until the trigger fires | `until` (a trigger), `toward` |
+| `parry` | player: raise the shield 0.12 s before the next hit of `against`, from the move table, so the block lands in the 0.25 s parry window; ends 0.2 s after that hit | `against` (default: the opponent), `until` |
+| `dodge` | player: a dodge roll | `side` (`back`, `left`, `right`, `forward`; default `back`) |
+| `step`, `backstep` | move toward, or away from, the opponent | `metres` |
+| `strafe` | move sideways round the opponent; the player keeps the shield up and faces the opponent, a creature turns and walks (the Charred have no strafe clip) | `side` (`left`, `right`), `metres` |
+| `circle` | move round the opponent by an angle | `side` (default `left`), `degrees` (90) |
 | `release` | back to its own AI | `hunt` (true), `target` (an actor to attack) |
 | `wake`, `sleep` | a creature's sleep, as at the start of a camp | |
 | `place` | teleport to `at`, facing `toward` or `facing` | `at`, `toward`, `facing` |
@@ -550,9 +570,11 @@ Actions (`ct_stage do <id|player> <action> [key=value ...]`); with `after=<label
 | `unequip` | put an equipped item away, or `all` of them (a Dvergr's crossbow, for a scene where it should not be armed) | `item` (prefab name or `all`) |
 | `health` | set the actor's health (raising its maximum if needed), for example to bring on a boss phase or set up a one-hit kill | `value` |
 
+The move table (`tools/move_table.py`, generated from the Valheim Unity rip into `Data/moves/` and embedded in the DLL) gives each character's attack lengths, hit frames and reach: `uv run tools/move_table.py --print Charred_Melee`. Run it again after a game update changes the animations.
+
 Points are `[x, z]` (snapped to the ground) or `[x, y, z]`; `facing` is degrees clockwise from north (+z). Targets (`toward`, `to`, `target`) are an actor id, `player`, a marker label or a point.
 
-A scene file in `BepInEx/config/cameraTools/scenes/<scene>.json` runs a whole fight: `ct_stage run <scene> [record=<name>] [rate=30|60]` clears the area, places every actor, starts the recording (after `record.lead` seconds, so scene time 0 is in the take), starts each action at its time `t` or `delay` seconds after the action labelled `after` finishes, and ends at `end` (or when nothing is left to do, plus `record.tail`). Every action and its result is written to `ct_stage log` and, when recording, to the take's highlights as `stage: <actor> <what>` at the recording time, so beats are exact.
+A scene file in `BepInEx/config/cameraTools/scenes/<scene>.json` runs a whole fight: `ct_stage run <scene> [record=<name>] [rate=30|60]` clears the area, places every actor, starts the recording (after `record.lead` seconds, so scene time 0 is in the take), starts each action at its time `t` or `delay` seconds after its `after` trigger fires, and ends at `end` (or when nothing is left to do, plus `record.tail`). Every action and its result is written to `ct_stage log` and, when recording, to the take's highlights as `stage: <actor> <what>` at the recording time, so beats are exact.
 
 ```json
 {
@@ -568,7 +590,7 @@ A scene file in `BepInEx/config/cameraTools/scenes/<scene>.json` runs a whole fi
   "actions": [
     { "t": 0.5, "actor": "c1", "do": "walk", "path": "charge", "to": "player", "stop": 1.3, "pace": "run", "label": "arrive" },
     { "after": "arrive", "delay": 0.2, "actor": "c1", "do": "attack", "attacks": "charred_greatsword_swing", "toward": "player" },
-    { "after": "arrive", "delay": 0.1, "actor": "player", "do": "block", "toward": "c1", "hold": 1.2, "label": "block" },
+    { "after": "arrive", "actor": "player", "do": "block", "toward": "c1", "until": "c1.hit", "label": "block" },
     { "after": "block", "delay": 0.1, "actor": "player", "do": "attack", "count": 3, "toward": "c1", "label": "combo" },
     { "after": "combo", "delay": 0.3, "actor": "m", "do": "wake", "label": "wake" },
     { "after": "wake", "delay": 2.5, "actor": "m", "do": "attack", "attacks": "Morgen_bodyslam", "toward": "player" }
@@ -576,7 +598,7 @@ A scene file in `BepInEx/config/cameraTools/scenes/<scene>.json` runs a whole fi
 }
 ```
 
-Actors: `id` (`player` is the local player), `prefab` (spawn) or `take` (stage the nearest creature of that name within `radius`), `at`, `facing` or `toward`, `level`, `health`, `state` (`hold`, `sleep`, `free`), `item`, `gear` (items the actor carries and wears: given when missing, then equipped), `zdo` (ZDO strings kept at these values while staged, checked every physics step: `{"VE_Encounter": ""}` keeps a boss spawned inside a Valheim Endgame room out of the room's run, so clearing the room does not kill it and its run-gated abilities keep working). `clear` is `true`/`false` or `{radius, at, drops}`: it removes creatures that are not staged, dropped items, ragdolls and every object an earlier scene spawned.
+Actors: `id` (`player` is the local player), `opponent` (an actor id: between actions the actor turns to it and keeps `distance` metres, default the distance when the opponent appears, in place of a frozen hold), `prefab` (spawn) or `take` (stage the nearest creature of that name within `radius`), `at`, `facing` or `toward`, `level`, `health`, `state` (`hold`, `sleep`, `free`), `item`, `gear` (items the actor carries and wears: given when missing, then equipped), `zdo` (ZDO strings kept at these values while staged, checked every physics step: `{"VE_Encounter": ""}` keeps a boss spawned inside a Valheim Endgame room out of the room's run, so clearing the room does not kill it and its run-gated abilities keep working). `clear` is `true`/`false` or `{radius, at, drops}`: it removes creatures that are not staged, dropped items, ragdolls and every object an earlier scene spawned.
 
 The clean set: every creature and prop a scene spawns carries the scene's take tag (ZDO string `ct_take`, value `take`, default the scene name). The next run's clear removes anything with a take tag in its radius, so a chest or a body from an earlier take is gone before the next one starts. `props` places objects that are not creatures: `{"id", "prefab", "at", "facing"}`.
 

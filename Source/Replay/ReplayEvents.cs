@@ -27,7 +27,7 @@ namespace cameraTools.Replay
         public string Animation;
     }
 
-    public enum ReplayEventType { Death, AttackStart, DamageTaken, Hit }
+    public enum ReplayEventType { Death, AttackStart, DamageTaken, Hit, Stage }
 
     /// <summary>One tagged moment, timed in seconds from the start of the replay (the clock ct_replay seek uses).</summary>
     public sealed class ReplayEvent
@@ -44,6 +44,8 @@ namespace cameraTools.Replay
         /// <summary>attack_start: the creature AI's target. hit: the attacker. Empty when unknown.</summary>
         public string Other = "";
         public HitEvent HitData;
+        /// <summary>stage: what the scene log says, starting with the staged actor's id.</summary>
+        public string Text = "";
         public string Actor => User + ":" + Id;
     }
 
@@ -67,8 +69,9 @@ namespace cameraTools.Replay
     {
         /// <summary>How far a tag's time can be from the moment it shows in playback.</summary>
         public const float ToleranceSeconds = 0.25f;
-        private static readonly string[] TypeNames = { "death", "attack_start", "damage_taken", "hit" };
-        internal static readonly ReplayEventType[] AllTypes = { ReplayEventType.Death, ReplayEventType.AttackStart, ReplayEventType.DamageTaken, ReplayEventType.Hit };
+        private static readonly string[] TypeNames = { "death", "attack_start", "damage_taken", "hit", "stage" };
+        internal static readonly ReplayEventType[] AllTypes = { ReplayEventType.Death, ReplayEventType.AttackStart, ReplayEventType.DamageTaken, ReplayEventType.Hit, ReplayEventType.Stage };
+        private const string StagePrefix = "stage: ";
         private static HashSet<string>? _attackAnimations;
 
         public static string Name(ReplayEventType type) => TypeNames[(int)type];
@@ -81,6 +84,7 @@ namespace cameraTools.Replay
                 case "attack": case "attacks": case "attack_start": type = ReplayEventType.AttackStart; return true;
                 case "damage": case "damage_taken": type = ReplayEventType.DamageTaken; return true;
                 case "hit": case "hits": type = ReplayEventType.Hit; return true;
+                case "stage": type = ReplayEventType.Stage; return true;
                 default: type = ReplayEventType.Death; return false;
             }
         }
@@ -201,6 +205,11 @@ namespace cameraTools.Replay
                 list.Notes[ReplayEventType.Hit] = "Only hits this game processed: characters it simulated. Hits another player's game processed are missing rather than guessed";
             }
 
+            // A ct_stage scene writes each action, result and fight event to the recording's highlights.
+            if (replay.SourcePath != null)
+                foreach (Highlight highlight in Highlights.Load(replay.SourcePath).Where(h => h.label.StartsWith(StagePrefix)))
+                    list.Events.Add(new ReplayEvent { Time = highlight.t, Type = ReplayEventType.Stage, Text = highlight.label.Substring(StagePrefix.Length) });
+
             list.Events.Sort((a, b) =>
             {
                 int order = a.Time.CompareTo(b.Time);
@@ -220,6 +229,7 @@ namespace cameraTools.Replay
             if (tag.Type == ReplayEventType.DamageTaken)
                 line.Append(" amount=").Append(tag.Amount.ToString("F1", CultureInfo.InvariantCulture))
                     .Append(" health=").Append(tag.Health.ToString("F1", CultureInfo.InvariantCulture));
+            if (tag.Type == ReplayEventType.Stage) line.Append(" text=\"").Append(tag.Text).Append('"');
             if (tag.Type == ReplayEventType.AttackStart)
             {
                 line.Append(" animation=").Append(tag.Animation);
@@ -302,6 +312,11 @@ namespace cameraTools.Replay
                     if (tag.Other.Length > 0) entry["target"] = tag.Other;
                 }
                 if (tag.Type == ReplayEventType.Hit) AddHit(entry, tag);
+                if (tag.Type == ReplayEventType.Stage)
+                {
+                    entry.Remove("actor"); entry.Remove("prefab"); entry.Remove("name");
+                    entry["text"] = tag.Text;
+                }
                 events.Add(entry);
             }
             Dictionary<string, object> document = new()
@@ -316,6 +331,7 @@ namespace cameraTools.Replay
                     ["death"] = "The actor died: the game ran its death (the recording game simulated the actor), or its synced health reached zero. One per actor.",
                     ["attack_start"] = "The actor started an attack: the game triggered a weapon or creature attack animation. A combo has one per swing.",
                     ["damage_taken"] = "The actor's synced health dropped between two recorded samples (30 per second), or the actor died with health left at its last sample (the killing blow). amount is the drop; health is what remains.",
+                    ["stage"] = "A ct_stage scene moment: an action, its result, or a fight event of a staged actor (windup, hit, blocked, parried, staggered, recovered, arrived, in_range, died). text starts with the scene's actor id.",
                     ["hit"] = "A hit the recording game applied to the actor (the victim): attacker, hit point, direction, damage per type before resistances, health taken, and how it resolved (hit, blocked, parried, staggered, backstab, killed, critical, dodged, guard_broken)."
                 },
                 ["types"] = types,

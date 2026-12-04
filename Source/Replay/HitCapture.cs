@@ -6,6 +6,7 @@ namespace cameraTools.Replay
     /// <summary>
     /// Records each hit where the owning game applies it (Character.RPC_Damage), with what happened to it on the way:
     /// block, parry, stagger, backstab, critical hit, dodge and kill. Only hits this game processes are seen.
+    /// While a ct_stage scene runs, a blocked or parried hit is also an event of the staged attacker.
     /// </summary>
     internal static class HitCapture
     {
@@ -13,6 +14,10 @@ namespace cameraTools.Replay
         internal static Character? Victim;
         internal static HitResult Flags;
         internal static ZDOID Projectile = ZDOID.None;
+        // The character that fired the projectile being resolved: a projectile hit may carry no attacker id.
+        internal static Character? ProjectileOwner;
+
+        private static bool Listening => ReplayRecorder.IsRecording || (Staging.StageRunner.Instance?.Running ?? false);
 
         internal struct State
         {
@@ -25,6 +30,7 @@ namespace cameraTools.Replay
             public Vector3 Direction;
             public ZDOID Attacker;
             public ZDOID Projectile;
+            public Character? ProjectileOwner;
             public string HitType;
             public string Skill;
             public Character? PreviousVictim;
@@ -37,7 +43,7 @@ namespace cameraTools.Replay
             private static void Prefix(Character __instance, HitData hit, out State __state)
             {
                 __state = default;
-                if (!ReplayRecorder.IsRecording || hit == null || __instance.m_nview == null || !__instance.m_nview.IsValid() || !__instance.m_nview.IsOwner()) return;
+                if (!Listening || hit == null || __instance.m_nview == null || !__instance.m_nview.IsValid() || !__instance.m_nview.IsOwner()) return;
                 if (__instance.IsDead() || __instance.GetHealth() <= 0f) return;
                 __state = new State
                 {
@@ -50,6 +56,7 @@ namespace cameraTools.Replay
                     Direction = hit.m_dir,
                     Attacker = hit.m_attacker,
                     Projectile = Projectile,
+                    ProjectileOwner = ProjectileOwner,
                     HitType = hit.m_hitType.ToString(),
                     Skill = hit.m_skill.ToString(),
                     PreviousVictim = Victim,
@@ -74,6 +81,14 @@ namespace cameraTools.Replay
                 foreach (float value in __state.Damage) raw += value;
                 // Pushback and parry deflection send empty hits; they are not hits for a viewer.
                 if (raw <= 0f && result == HitResult.None) return;
+                if ((result & HitResult.Blocked) != 0)
+                {
+                    Character? attacker = __state.ProjectileOwner != null ? __state.ProjectileOwner
+                        : ZNetScene.instance != null && ZNetScene.instance.FindInstance(__state.Attacker) is GameObject found ? found.GetComponent<Character>() : null;
+                    if (Staging.StagedActor.Of(attacker) is Staging.StagedActor staged)
+                        staged.Blocked((result & HitResult.Parried) != 0, Staging.StagedActor.Of(__instance)?.Id ?? __instance.GetHoverName());
+                }
+                if (!ReplayRecorder.IsRecording) return;
                 ZDOID victim = __instance.GetZDOID();
                 ReplayRecorder.Instance.CaptureHit(new HitEvent
                 {
@@ -120,13 +135,15 @@ namespace cameraTools.Replay
         [HarmonyPatch(typeof(global::Projectile), nameof(global::Projectile.OnHit))]
         private static class ProjectilePatch
         {
-            private static void Prefix(global::Projectile __instance, out ZDOID __state)
+            private static void Prefix(global::Projectile __instance, out (ZDOID Id, Character? Owner) __state)
             {
-                __state = Projectile;
-                if (ReplayRecorder.IsRecording && __instance.m_nview != null && __instance.m_nview.IsValid()) Projectile = __instance.m_nview.GetZDO().m_uid;
+                __state = (Projectile, ProjectileOwner);
+                if (!Listening || __instance.m_nview == null || !__instance.m_nview.IsValid()) return;
+                Projectile = __instance.m_nview.GetZDO().m_uid;
+                ProjectileOwner = __instance.m_owner;
             }
 
-            private static void Postfix(ZDOID __state) => Projectile = __state;
+            private static void Postfix((ZDOID Id, Character? Owner) __state) => (Projectile, ProjectileOwner) = __state;
         }
     }
 }
