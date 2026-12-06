@@ -226,10 +226,15 @@ namespace cameraTools.Replay.Shots
 
         private void HideRequested()
         {
-            if (_evaluator == null || !_evaluator.Shot.hide.Any(h => string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase)) || ZNetScene.instance == null) return;
+            if (_evaluator == null || _evaluator.Shot.hide.Count == 0 || ZNetScene.instance == null) return;
+            List<string> hide = _evaluator.Shot.hide;
+            bool drops = hide.Any(h => string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase));
             foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
             {
-                if (view == null || view.GetComponent<ItemDrop>() == null) continue;
+                if (view == null) continue;
+                bool match = (drops && view.GetComponent<ItemDrop>() != null) ||
+                             hide.Any(h => !string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase) && view.name.StartsWith(h, StringComparison.OrdinalIgnoreCase));
+                if (!match) continue;
                 foreach (Renderer renderer in view.GetComponentsInChildren<Renderer>(true))
                 {
                     if (!_hiddenRenderers.ContainsKey(renderer)) _hiddenRenderers[renderer] = renderer.enabled;
