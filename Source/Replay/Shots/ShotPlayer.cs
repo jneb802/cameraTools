@@ -226,20 +226,37 @@ namespace cameraTools.Replay.Shots
 
         private void HideRequested()
         {
-            if (_evaluator == null || !_evaluator.Shot.hide.Any(h => string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase)) || ZNetScene.instance == null) return;
+            if (_evaluator == null || _evaluator.Shot.hide.Count == 0 || ZNetScene.instance == null) return;
+            List<string> hide = _evaluator.Shot.hide;
+            bool drops = hide.Any(h => string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase));
+            List<string> names = hide.Where(h => !string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
             {
-                if (view == null || view.GetComponent<ItemDrop>() == null) continue;
-                foreach (Renderer renderer in view.GetComponentsInChildren<Renderer>(true))
-                {
-                    if (!_hiddenRenderers.ContainsKey(renderer)) _hiddenRenderers[renderer] = renderer.enabled;
-                    renderer.enabled = false;
-                }
-                foreach (Light light in view.GetComponentsInChildren<Light>(true))
-                {
-                    if (!_hiddenLights.ContainsKey(light)) _hiddenLights[light] = light.enabled;
-                    light.enabled = false;
-                }
+                if (view != null && ((drops && view.GetComponent<ItemDrop>() != null) || NameMatches(view.name, names))) Hide(view.gameObject);
+            }
+            if (names.Count == 0) return;
+            // Effects that the game spawns locally while the replay plays (fire smoke) are scene roots that
+            // ZNetScene does not list, so name entries also check the scene's root objects.
+            foreach (GameObject root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
+            {
+                if (NameMatches(root.name, names)) Hide(root);
+            }
+        }
+
+        private static bool NameMatches(string name, List<string> names) =>
+            names.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+        private void Hide(GameObject target)
+        {
+            foreach (Renderer renderer in target.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!_hiddenRenderers.ContainsKey(renderer)) _hiddenRenderers[renderer] = renderer.enabled;
+                renderer.enabled = false;
+            }
+            foreach (Light light in target.GetComponentsInChildren<Light>(true))
+            {
+                if (!_hiddenLights.ContainsKey(light)) _hiddenLights[light] = light.enabled;
+                light.enabled = false;
             }
         }
 

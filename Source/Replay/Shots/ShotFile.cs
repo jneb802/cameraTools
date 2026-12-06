@@ -30,7 +30,7 @@ namespace cameraTools.Replay.Shots
         public List<ShakeKey> shake = new();
         public List<ShakeRule> shakeOnEvents = new();
         public List<string> keepInFrame = new();
-        /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams.</summary>
+        /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams; any other entry hides every object whose name starts with it, including objects spawned during the shot.</summary>
         public List<string> hide = new();
         /// <summary>Prefab models shown on actor bones during replay time windows, for example a nocked arrow. See <see cref="PropSpec"/>.</summary>
         public List<PropSpec> props = new();
