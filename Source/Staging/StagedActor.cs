@@ -38,6 +38,12 @@ namespace cameraTools.Staging
         public Character Character = null!;
         public BaseAI? AI;
         public bool IsPlayer;
+        /// <summary>The world height a flying walk holds (StageFlyPatch), or null on the ground.</summary>
+        public float? FlyHeight;
+        /// <summary>How far below its height a flying walk may start to move sideways.</summary>
+        private const float FlyClimb = 0.8f;
+        /// <summary>Flying walk speed in m/s, about a running player's.</summary>
+        private const float FlySpeed = 7f;
         public StageMode Mode = StageMode.Hold;
         public StageAction? Action;
         public bool Spawned;
@@ -273,6 +279,13 @@ namespace cameraTools.Staging
                         if (opened > 0) StageRunner.Instance?.Log(this, $"opened {opened} doors on route {action.Route}");
                     }
                     Mode = StageMode.Walk;
+                    if (action.Fly is float fly)
+                    {
+                        if (!IsPlayer || Character is not Player flyer) throw new InvalidOperationException("Only the player flies (fly=<height>)");
+                        if (!flyer.IsDebugFlying()) flyer.ToggleDebugFly();
+                        FlyHeight = (action.To != null ? action.To.Ground().y : Position.y) + fly;
+                    }
+                    else FlyHeight = null;
                     StartLeg();
                     break;
                 case "face":
@@ -629,6 +642,8 @@ namespace cameraTools.Staging
                     Vector3 point = PointAt(_index);
                     Vector3 to = point - Position;
                     to.y = 0f;
+                    // A flying walk climbs to its height before it moves, so it never crosses the build lower down.
+                    if (FlyHeight is float height && Position.y < height - FlyClimb && Time.time <= _deadline) break;
                     if (to.magnitude < (_index == action.ToIndex ? ToArrive : WalkArrive))
                     {
                         NextLeg();
@@ -644,6 +659,12 @@ namespace cameraTools.Staging
                     player.SetWalk(action.Pace == "walk");
                     move = Vector3.forward;
                     run = action.Pace == "sprint";
+                    // Debug fly moves at m_debugFlySpeed (20 m/s) times the move length: fly at a run, slowing near the point.
+                    if (FlyHeight != null)
+                    {
+                        move *= Mathf.Clamp01(Mathf.Min(FlySpeed, to.magnitude * 2f) / Character.m_debugFlySpeed);
+                        run = false;
+                    }
                     break;
                 }
                 case StageMode.Attack:

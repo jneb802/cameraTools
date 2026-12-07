@@ -32,6 +32,12 @@ namespace cameraTools.Replay.Shots
         public List<string> keepInFrame = new();
         /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams; any other entry hides every object whose name starts with it, including objects spawned during the shot. Every shot also hides <see cref="AlwaysHidden"/>.</summary>
         public List<string> hide = new();
+        /// <summary>
+        /// Section planes: the shot hides every building piece part whose bounds centre is on the normal side of any
+        /// plane, so the inside of a build shows. A vertical plane cuts the build in half; a normal of [0, 1, 0] at a
+        /// height takes off everything above it.
+        /// </summary>
+        public List<CutPlane> cut = new();
 
         /// <summary>Hidden in every shot: the dashed range circles of crafting stations and other pieces.</summary>
         public static readonly string[] AlwaysHidden = { "AreaMarker" };
@@ -46,6 +52,20 @@ namespace cameraTools.Replay.Shots
         public FramingSpec? framing;
         /// <summary>Free text for the agent or editor: what the shot is for.</summary>
         public string note = "";
+    }
+
+    public sealed class CutPlane
+    {
+        /// <summary>[x, y, z] world point on the plane.</summary>
+        public float[] point = new float[3];
+        /// <summary>[x, y, z] direction toward the side that is hidden.</summary>
+        public float[] normal = { 0f, 1f, 0f };
+
+        public bool Hides(Vector3 position)
+        {
+            Vector3 from = position - new Vector3(point[0], point[1], point[2]);
+            return Vector3.Dot(from, new Vector3(normal[0], normal[1], normal[2])) > 0f;
+        }
     }
 
     public sealed class SpeedKey
