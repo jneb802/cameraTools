@@ -223,6 +223,9 @@ namespace cameraTools.Replay.Shots
         // Renderers and lights a shot hid, with the state to restore.
         private readonly Dictionary<Renderer, bool> _hiddenRenderers = new();
         private readonly Dictionary<Light, bool> _hiddenLights = new();
+        // Child objects found by exact name, and when the scene is searched again.
+        private readonly HashSet<GameObject> _hiddenChildren = new();
+        private float _nextChildSearch;
 
         private void HideRequested()
         {
@@ -235,6 +238,19 @@ namespace cameraTools.Replay.Shots
                 if (view != null && ((drops && view.GetComponent<ItemDrop>() != null) || NameMatches(view.name, names))) Hide(view.gameObject);
             }
             if (names.Count == 0) return;
+            // A name entry also hides any object with exactly that name that is not a scene root, such as the
+            // dashed AreaMarker circle of a crafting station, without hiding the station. Replayed pieces are not
+            // all listed by ZNetScene, so search the whole scene, at most twice a second; Hide runs every frame,
+            // so renderers added later under a match are hidden too.
+            if (Time.realtimeSinceStartup >= _nextChildSearch)
+            {
+                _nextChildSearch = Time.realtimeSinceStartup + 0.5f;
+                foreach (Transform transform in UnityEngine.Object.FindObjectsOfType<Transform>())
+                {
+                    if (transform.parent != null && names.Any(n => string.Equals(transform.name, n, StringComparison.OrdinalIgnoreCase))) _hiddenChildren.Add(transform.gameObject);
+                }
+            }
+            foreach (GameObject child in _hiddenChildren) if (child != null) Hide(child);
             // Effects that the game spawns locally while the replay plays (fire smoke) are scene roots that
             // ZNetScene does not list, so name entries also check the scene's root objects.
             foreach (GameObject root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
@@ -266,6 +282,8 @@ namespace cameraTools.Replay.Shots
             foreach (KeyValuePair<Light, bool> entry in _hiddenLights) if (entry.Key != null) entry.Key.enabled = entry.Value;
             _hiddenRenderers.Clear();
             _hiddenLights.Clear();
+            _hiddenChildren.Clear();
+            _nextChildSearch = 0f;
         }
 
         private void LateUpdate()

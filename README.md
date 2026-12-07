@@ -348,7 +348,7 @@ A shot file is a camera move timed in replay seconds. While it plays it owns the
 | `lookSmoothing` | seconds the aim takes to catch up with its target, so aim on a fast actor does not jitter; 0 aims exactly |
 | `shake`, `shakeOnEvents` | rotation shake in degrees, at fixed times or on every `death`, `hit`, `damage` or `attack` event (optionally of one `actor`, `minTaken` for hits). The same every run |
 | `keepInFrame` | actors the check requires on screen |
-| `hide` | `drops` hides dropped items and their loot beams while the shot runs. Any other entry is a prefab name prefix: every object whose name starts with it is not drawn while the shot runs, including objects spawned during the shot (for example `"SmokeBall"` for fire smoke) |
+| `hide` | `drops` hides dropped items and their loot beams while the shot runs. Any other entry is a prefab name prefix: every object whose name starts with it is not drawn while the shot runs, including objects spawned during the shot (for example `"SmokeBall"` for fire smoke). An entry also hides a child object (at any depth) with exactly that name and leaves its parent drawn: `"AreaMarker"` hides the dashed range circles of crafting stations |
 | `props` | prefab models shown on an actor's bone during replay time windows, for example a nocked arrow on a bow that shows none. See [Props](#props) |
 | `dof` | drives the game's depth of field: `focus` is `lookAt` or a distance in meters |
 | `framing` | what the shot is meant to show; the check measures against it (see [Framing](#framing)) |
