@@ -38,12 +38,18 @@ namespace cameraTools.Staging
         public Character Character = null!;
         public BaseAI? AI;
         public bool IsPlayer;
-        /// <summary>The world height a flying walk holds (StageFlyPatch), or null on the ground.</summary>
+        /// <summary>The world height a flying walk ends at, or null on the ground.</summary>
         public float? FlyHeight;
+        /// <summary>The world height StageFlyPatch holds now: the higher of the start and end heights while the
+        /// player travels, so it never sinks into a build on the way, and the end height above the point.</summary>
+        public float? FlyHold;
+        private float _flyCruise;
         /// <summary>How far below its height a flying walk may start to move sideways.</summary>
         private const float FlyClimb = 0.8f;
         /// <summary>Flying walk speed in m/s, about a running player's.</summary>
         private const float FlySpeed = 7f;
+        /// <summary>How near the point, in metres across the ground, a flying walk starts to sink to its end height.</summary>
+        private const float FlyLand = 1.5f;
         public StageMode Mode = StageMode.Hold;
         public StageAction? Action;
         public bool Spawned;
@@ -284,8 +290,10 @@ namespace cameraTools.Staging
                         if (!IsPlayer || Character is not Player flyer) throw new InvalidOperationException("Only the player flies (fly=<height>)");
                         if (!flyer.IsDebugFlying()) flyer.ToggleDebugFly();
                         FlyHeight = (action.To != null ? action.To.Ground().y : Position.y) + fly;
+                        _flyCruise = Mathf.Max(FlyHeight.Value, Position.y);
+                        FlyHold = _flyCruise;
                     }
-                    else FlyHeight = null;
+                    else FlyHeight = FlyHold = null;
                     StartLeg();
                     break;
                 case "face":
@@ -642,8 +650,10 @@ namespace cameraTools.Staging
                     Vector3 point = PointAt(_index);
                     Vector3 to = point - Position;
                     to.y = 0f;
-                    // A flying walk climbs to its height before it moves, so it never crosses the build lower down.
-                    if (FlyHeight is float height && Position.y < height - FlyClimb && Time.time <= _deadline) break;
+                    // A flying walk climbs to its cruise height before it moves and sinks to its end height only above
+                    // the point, so it never crosses the build lower down.
+                    if (FlyHeight != null) FlyHold = to.magnitude > FlyLand ? _flyCruise : FlyHeight;
+                    if (FlyHold is float hold && Position.y < hold - FlyClimb && Time.time <= _deadline) break;
                     if (to.magnitude < (_index == action.ToIndex ? ToArrive : WalkArrive))
                     {
                         NextLeg();
