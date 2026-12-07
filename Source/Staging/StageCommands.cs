@@ -14,6 +14,7 @@ namespace cameraTools.Staging
         public static readonly string[] Reference =
         {
             "ct_stage run <scene> [record=<name>] [rate=30|60] - run BepInEx/config/cameraTools/scenes/<scene>.json: clear the area, place the actors, start each action on time (ACCEPTED; poll ct_stage status until state=idle).",
+            "ct_stage route list | show <name> | plan <name> | status | doors <name> - walk routes in BepInEx/config/cameraTools/routes/<name>.json (stops with hold and look). plan asks the game's navigation mesh for the walkable path between the stops, through open doors and up stairs, and writes it into the file (ACCEPTED; poll ct_stage route status). A walk with route=<name> follows the planned path and opens its doors; doors opens them now.",
             "ct_stage check <scene> - measure the scene without moving anyone: start places, and every 0.5 m of each walk route the ground slope, water and obstacles in the walking direction, and a wall where a route ends. pass=true when it found nothing.",
             "ct_stage stop - stop the scene (a recording it started is saved). ct_stage clear [radius] - remove staged creatures, free the player, and with a radius remove other creatures around the player.",
             "ct_stage status | log [lines] | list - scene state and every actor; what happened and when; the scene files.",
@@ -21,7 +22,7 @@ namespace cameraTools.Staging
             "ct_stage spawn <id> <prefab> <x> <y|ground> <z>|room.boss [facing=deg] [toward=<actor|marker|x,z>] [level=n] [health=n] [state=hold|sleep|free] - a held creature at a point.",
             "ct_stage take <id> <creature name> [radius=40] - stage the nearest creature of that name. ct_stage remove <id> - despawn a staged creature or free the player.",
             "ct_stage do <id|player> <hold|walk|face|attack|press|block|parry|dodge|step|backstep|strafe|circle|release|wake|sleep|place|equip|unequip|health> [key=value ...] - one action now.",
-            "  Keys: points=x,z;x,y,z path=<marker> to=<actor|marker|x,z> stop=m pace=walk|run|sprint then=hold|release toward=<actor|marker|x,z> facing=deg attacks=name,name gap=s count=n",
+            "  Keys: points=x,z;x,y,z path=<marker> route=<route file> to=<actor|marker|x,z> stop=m pace=walk|run|sprint then=hold|release toward=<actor|marker|x,z> facing=deg attacks=name,name gap=s count=n",
             "  hold=s (attack button) secondary=true hunt=true|false target=<actor> at=x,y,z item=<prefab> value=<health> until=<event> side=left|right|back|forward metres=m degrees=n against=<actor> after=<label or event> delay=s.",
             "  Fights: a scene actor with opponent=<id> [distance=m] faces its opponent and keeps its distance between moves. press: attack while walking in. block until=<event> (no fixed hold).",
             "  parry: the player raises the shield just before the hit the move table predicts for the opponent's attack (a parry staggers the attacker). dodge side=..: a roll.",
@@ -44,6 +45,47 @@ namespace cameraTools.Staging
                 }
                 catch (Exception error) { args.Context.AddString(CommandText.Error(error)); }
             }, isCheat: false);
+        }
+
+        private static string? _planResult;
+        private static string _planning = "";
+
+        private static string Route(Terminal.ConsoleEventArgs args)
+        {
+            const string usage = "ct_stage route list | show <name> | plan <name> | status | doors <name>";
+            string mode = args.Length > 2 ? args[2].ToLowerInvariant() : "list";
+            switch (mode)
+            {
+                case "list":
+                {
+                    string[] names = StageRoute.List();
+                    return $"OK: {names.Length} routes in {StageRoute.Directory}" + string.Concat(names.Select(n => "\n" + n));
+                }
+                case "show":
+                    return "OK: " + StageRoute.Load(CommandText.Arg(args, 3, usage)).Describe();
+                case "doors":
+                {
+                    StageRoute route = StageRoute.Load(CommandText.Arg(args, 3, usage));
+                    return $"OK: route={route.Name} opened={route.OpenRouteDoors()}";
+                }
+                case "plan":
+                {
+                    if (_planning.Length > 0) throw new InvalidOperationException($"Route {_planning} is still being planned; poll ct_stage route status");
+                    StageRoute route = StageRoute.Load(CommandText.Arg(args, 3, usage));
+                    _planning = route.Name;
+                    _planResult = null;
+                    Runner.StartCoroutine(route.Plan(result =>
+                    {
+                        _planResult = result;
+                        _planning = "";
+                    }));
+                    return $"ACCEPTED: planning route={route.Name} stops={route.Stops.Count}; poll ct_stage route status";
+                }
+                case "status":
+                    return _planning.Length > 0 ? $"PENDING: planning route={_planning}" : _planResult ?? "OK: no route planned in this session";
+                default:
+                    throw new ArgumentException(usage);
+            }
         }
 
         private static StageRunner Runner => StageRunner.Instance ?? throw new InvalidOperationException("The stage runner is not loaded");
@@ -81,6 +123,8 @@ namespace cameraTools.Staging
                            + string.Concat((StageGuides.Instance?.All ?? Enumerable.Empty<StageGuide>()).Select(g => "\n" + g.Describe()));
                 case "guide":
                     return "OK: " + Guide(args);
+                case "route":
+                    return Route(args);
                 case "log":
                 {
                     int lines = args.Length > 2 ? (int)CommandText.Number(args[2], 1, 400, "lines") : 60;

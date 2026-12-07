@@ -176,7 +176,11 @@ namespace cameraTools.Staging
 
         public List<Vector3> Points = new();
         public List<float> PointHolds = new();
+        /// <summary>What the walker looks at while it holds at each point (route stops), or null.</summary>
+        public List<Vector3?> PointLooks = new();
         public string Path = "";
+        /// <summary>A route file in routes/ to walk: its planned path, with each stop's hold and look.</summary>
+        public string Route = "";
         public string Pace = "walk";
         public string Then = "hold";
         /// <summary>The walk's last point, followed while it moves: an actor, a marker or a point.</summary>
@@ -229,6 +233,7 @@ namespace cameraTools.Staging
                 Delay = json.Value<float?>("delay") ?? 0f,
                 Label = StageActorSpec.Text(json, "label") ?? "",
                 Path = StageActorSpec.Text(json, "path") ?? "",
+                Route = StageActorSpec.Text(json, "route") ?? "",
                 Pace = (StageActorSpec.Text(json, "pace") ?? "walk").ToLowerInvariant(),
                 Then = (StageActorSpec.Text(json, "then") ?? "hold").ToLowerInvariant(),
                 To = StageTarget.Parse(json["to"]),
@@ -266,8 +271,8 @@ namespace cameraTools.Staging
                 action.Attacks = attacks.Type == JTokenType.Array
                     ? attacks.Select(a => a.Value<string>() ?? "").Where(a => a.Length > 0).ToList()
                     : (attacks.Value<string>() ?? "").Split(',').Select(a => a.Trim()).Where(a => a.Length > 0).ToList();
-            if (action.Do == "walk" && action.Points.Count == 0 && action.Path.Length == 0 && action.To == null)
-                throw new ArgumentException($"{action.Name}: walk needs 'points', a path marker in 'path', or 'to'");
+            if (action.Do == "walk" && action.Points.Count == 0 && action.Path.Length == 0 && action.Route.Length == 0 && action.To == null)
+                throw new ArgumentException($"{action.Name}: walk needs 'points', a path marker in 'path', a route file in 'route', or 'to'");
             if (action.Stop is float stop && (stop < 0f || stop > 50f))
                 throw new ArgumentException($"{action.Name}: stop is 0 to 50 m");
             if (action.Do == "walk" && action.Pace != "walk" && action.Pace != "run" && action.Pace != "sprint")
@@ -297,7 +302,6 @@ namespace cameraTools.Staging
             return action;
         }
 
-        /// <summary>Fills <see cref="Points"/> from the path marker, with each waypoint's hold.</summary>
         /// <summary>Index of the point that follows 'to', or -1.</summary>
         public int ToIndex = -1;
 
@@ -314,8 +318,15 @@ namespace cameraTools.Staging
             ResolveMarkerPath();
         }
 
+        /// <summary>Fills <see cref="Points"/> from the route file (its planned path, with each stop's hold and look) or the
+        /// path marker (with each waypoint's hold).</summary>
         private void ResolveMarkerPath()
         {
+            if (Route.Length > 0 && Points.Count == 0)
+            {
+                (Points, PointHolds, PointLooks, _) = StageRoute.Load(Route).Walk();
+                return;
+            }
             if (Path.Length == 0 || Points.Count > 0) return;
             Marker marker = MarkerStore.Find(Path) ?? throw new ArgumentException($"No path marker '{Path}'");
             if (marker.Kind != MarkerKind.Path || marker.waypoints.Count == 0) throw new ArgumentException($"Marker '{Path}' is not a path with waypoints");
@@ -332,6 +343,7 @@ namespace cameraTools.Staging
             List<string> parts = new() { $"{Actor} {Do}" };
             if (Points.Count > 0) parts.Add($"{Points.Count} points {Pace}");
             else if (Path.Length > 0) parts.Add($"path {Path} {Pace}");
+            else if (Route.Length > 0) parts.Add($"route {Route} {Pace}");
             if (Attacks.Count > 0) parts.Add(string.Join(",", Attacks));
             if (Do == "attack" && Attacks.Count == 0) parts.Add(Secondary ? "secondary" : "primary");
             if (Toward != null) parts.Add("toward " + Toward);

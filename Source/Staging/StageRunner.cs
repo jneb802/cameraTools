@@ -23,7 +23,7 @@ namespace cameraTools.Staging
         private readonly Dictionary<string, string> _uids = new(StringComparer.OrdinalIgnoreCase);
         // Actors within weapon reach of their opponent in the last frame (in_range fires when one comes in).
         private readonly HashSet<string> _inRange = new(StringComparer.OrdinalIgnoreCase);
-        private const float MaxSceneSeconds = 300f;
+        private const float MaxSceneSeconds = 600f;
 
         public static StageRunner? Instance { get; private set; }
 
