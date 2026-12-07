@@ -30,8 +30,15 @@ namespace cameraTools.Replay.Shots
         public List<ShakeKey> shake = new();
         public List<ShakeRule> shakeOnEvents = new();
         public List<string> keepInFrame = new();
-        /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams; any other entry hides every object whose name starts with it, including objects spawned during the shot.</summary>
+        /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams; any other entry hides every object whose name starts with it, including objects spawned during the shot. Every shot also hides <see cref="AlwaysHidden"/>.</summary>
         public List<string> hide = new();
+
+        /// <summary>Hidden in every shot: the dashed range circles of crafting stations and other pieces.</summary>
+        public static readonly string[] AlwaysHidden = { "AreaMarker" };
+
+        /// <summary>The hide list with <see cref="AlwaysHidden"/> added.</summary>
+        public List<string> HiddenNames() =>
+            hide.Concat(AlwaysHidden.Where(name => !hide.Contains(name, StringComparer.OrdinalIgnoreCase))).ToList();
         /// <summary>Prefab models shown on actor bones during replay time windows, for example a nocked arrow. See <see cref="PropSpec"/>.</summary>
         public List<PropSpec> props = new();
         public DofSettings? dof;
