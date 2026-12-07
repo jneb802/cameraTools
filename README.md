@@ -29,7 +29,7 @@ ct_frame <on|off|toggle|status>
 ct_prepare [x y z]
 ct_status [x y z]
 ct_place <cameraX cameraY cameraZ> <lookX lookY lookZ>
-ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status
+ct_rig <static|follow|orbit|push|pull|crane|fpv|trail> [key=value ...] | run <file> | stop | status
 ct_screenshot [filename] [--overlays]
 ct_fov [degrees|reset]
 ct_hide <name> [radius] | show | status
@@ -293,6 +293,7 @@ ct_rig status | stop
 | `pull` | away from the subject | `from` (2.5) to `to` (6) metres, at `angle` (0) and `height` (1.6) |
 | `crane` | up or down | `from` (0.6) to `to` (5) metres high, at `distance` (5) and `angle` (0) |
 | `fpv` | a drone path through points, banking into turns (at most 20 degrees) | `points` (at least two, [right, up, forward] from where the subject stands when the rig starts, or world points with `frame: world`), `look` (`target`, or `path` to look along the flight) |
+| `trail` | a walking-tour camera behind and above the subject, like a game's third-person camera: it swings round behind the subject's facing over `lag` seconds (so it comes round to show what a walker stops to look at, and swings round at a dead end), aims `look_ahead` metres in front of the subject's face, and moves in at once when a wall, ceiling or door frame comes between the subject's head and the camera, then eases back out at 1.2 m/s. A shot steps it every 0.05 s from the rig's start, so one recording always gives the same camera | `distance` (3.2), `height` (2.1 above the feet), `look_height` (0.85), `lag` (0.8), `look_ahead` (2) |
 
 Every rig also takes `target` (an actor: `user:id`, a `ct_stage` actor id such as `hero`, `player` live; or a point), `at` (start time), `seconds` (until the next rig or the end of the shot when left out), `look_height` (0.6 of the body height), `fov` and `ease` (`linear`, `ease`, `in`, `out`). Bearings (`angle`) are degrees clockwise from the subject's facing when the rig starts: 0 in front, 90 on its right, 180 behind, 270 on its left.
 
@@ -606,6 +607,50 @@ When a scene records, it also writes `<recording>.stage.json` next to the record
 
 `ct_stage check <scene>` measures a scene before it runs, without moving anyone: each actor's start place (water, objects in the way), and every 0.5 m of each walk route the ground slope (over 32 degrees), water deeper than 0.4 m, obstacles at knee and chest height in the walking direction, and a wall within 2.5 m where a route ends (an actor walking toward a wall). The reply is `OK: pass=true|false ...` with one `issue type=...` line per finding.
 
+### Routes through a build
+
+A route file walks the player (or a creature) through a build the same way every take: along the road, in through the door, up the stairs, round the rooms and back out. It lives in `BepInEx/config/cameraTools/routes/<name>.json`. The author writes the stops; `ct_stage route plan` fills in the path between them.
+
+```json
+{
+  "name": "longhouse",
+  "pace": "walk",
+  "doors": "open",
+  "stops": [
+    { "label": "road", "at": [120.0, 31.7, -56.0], "hold": 3, "look": [120.0, 36.0, -28.0] },
+    { "label": "door", "at": [120.0, 32.2, -36.0] },
+    { "label": "chests", "at": [126.0, 32.2, -30.0], "hold": 3, "look": [128.5, 33.0, -30.0] }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `stops` | `at` [x, y, z] on the floor the walker stands on (y matters inside a build: the highest floor above a point is often a roof); `hold` seconds standing there; `look` [x, y, z] the walker turns to while it holds (a chest, the view from a balcony); `label` |
+| `pace` | `walk` (default), `run` or `sprint` |
+| `doors` | `open` (default): the walk opens every closed door within 1.5 m of its path before it starts; `leave` keeps doors as they are |
+| `planned` | written by `ct_stage route plan`: the path's points, the index of each stop in it, the doors on it, its length and any leg without a path |
+
+```text
+ct_stage route plan longhouse      # ACCEPTED; poll ct_stage route status
+ct_stage route status              # OK: route=longhouse stops=3 planned points=14 doors=1 length=31 ... issues=0
+ct_stage route show longhouse | list | doors longhouse
+ct_stage do player walk route=longhouse
+ct_stage guide path r route=longhouse   # draw the planned path on the live screen
+```
+
+`plan` opens the doors within 6 m of the stops, waits for the leaves to swing, then searches a 0.25 m grid over the floors for the path a player-sized walker (0.4 m radius, 1.8 m tall) can take between each pair of stops: each step may rise or drop at most 0.4 m, so stairs and ramps pass but furniture tops, ladders and walls do not, and the path keeps about 0.75 m from walls where it can. The game's navigation mesh is not used: it is made for creatures, climbs a hearth's top and squeezes through gaps where a player sticks. A stop that is a little inside furniture moves to the nearest place within 1.5 m where the walker fits. The player must stand near the build, because only loaded ground has colliders. A leg with no path stays a straight line and is listed as `issue type=no_path`; move a stop or add one in a doorway and plan again. Plans are kept in the file, so every walk follows the same points; a plan whose stops no longer match the stops is ignored until the route is planned again.
+
+A walk with `route=` follows the planned path (or the stops when it is not planned), stands `hold` seconds at each stop turning to its `look`, and `ct_stage check` measures it from just above the route, so the roof of the build does not count as the ground. In a scene, a route walk with a recording and a shot with a `trail` rig on the player make a walkthrough video:
+
+```json
+{ "name": "longhouse-walk", "clear": false, "record": { "name": "longhouse1", "rate": 30, "lead": 1, "tail": 2 },
+  "actors": [ { "id": "player", "at": [120.0, 31.7, -56.0], "facing": 0 } ],
+  "actions": [ { "t": 0, "actor": "player", "do": "walk", "route": "longhouse" } ] }
+```
+
+Set `"clear": false` in a base, so its tamed animals stay; the clean-set check before a recording then counts only objects that earlier takes tagged and chest debris, not the base's own animals or the food on its tables. A scene runs for at most 600 s.
+
 ### Staging in a mod room
 
 A mod can give `ct_stage` rooms to build in the live world. Valheim Endgame does: `ct_stage room list` shows its rooms. `ct_stage room <id> [move=true|false] [hide=true|false] [height=4500]` builds the room 4,500 m above the player with no encounter (no waves, gates, portals or rewards), moves the player just inside it so the room's own environment applies (`uber_elder_rootbound` gives `GDKing`, `uber_eikthyr_grove` gives `Eikthyr`; run `resetenv` first if a debug `env` is set) and hides the player's model. Three names then work wherever a point is accepted: `room.boss` (the room's boss marker), `room.stand` (where the player stands) and `room.origin`. A creature spawned at `room.boss` faces the marker's direction unless `facing` or `toward` is given.
@@ -670,7 +715,7 @@ In a scene file, `guides` lists them (the same keys, with `kind`), an action `{ 
 }
 ```
 
-A scene that records on a label waits for it (up to the 300 s scene limit); `ct_stage stop` ends it early.
+A scene that records on a label waits for it (up to the 600 s scene limit); `ct_stage stop` ends it early.
 
 ## Build
 

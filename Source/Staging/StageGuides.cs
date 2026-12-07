@@ -33,6 +33,8 @@ namespace cameraTools.Staging
         public float Arc = 70f;
         public List<Vector3> Points = new();
         public string Path = "";
+        /// <summary>Points from a route file keep their heights: inside a build the highest floor above a point is often a roof.</summary>
+        public bool KeepHeights;
         /// <summary>enter, leave or stop (inside and still); empty for none.</summary>
         public string Trigger = "";
         /// <summary>The label the trigger records, for actions and recordings that wait with 'after'.</summary>
@@ -60,7 +62,7 @@ namespace cameraTools.Staging
                 Trigger = (StageActorSpec.Text(json, "trigger") ?? "").ToLowerInvariant(),
                 On = StageActorSpec.Text(json, "on") ?? ""
             };
-            string kind = (StageActorSpec.Text(json, "kind") ?? (json["around"] != null ? "ring" : json["points"] != null || json["path"] != null ? "path" : "mark")).ToLowerInvariant();
+            string kind = (StageActorSpec.Text(json, "kind") ?? (json["around"] != null ? "ring" : json["points"] != null || json["path"] != null || json["route"] != null ? "path" : "mark")).ToLowerInvariant();
             guide.Kind = kind switch
             {
                 "mark" => GuideKind.Mark,
@@ -80,8 +82,13 @@ namespace cameraTools.Staging
             }
             if (guide.Kind != GuideKind.Path && guide.At == null)
                 throw new ArgumentException($"Guide {guide.Id}: a {kind} needs {(guide.Kind == GuideKind.Ring ? "'around'" : "'at'")}");
+            if (StageActorSpec.Text(json, "route") is string route)
+            {
+                guide.Points = StageRoute.Load(route).Walk().Points;
+                guide.KeepHeights = true;
+            }
             if (guide.Kind == GuideKind.Path && guide.Points.Count < 2 && guide.Path.Length == 0)
-                throw new ArgumentException($"Guide {guide.Id}: a path needs two or more 'points' or a path marker in 'path'");
+                throw new ArgumentException($"Guide {guide.Id}: a path needs two or more 'points', a path marker in 'path' or a route file in 'route'");
             if (guide.Radius <= 0f || guide.Radius > 60f) throw new ArgumentException($"Guide {guide.Id}: radius is 0 to 60 m");
             if (guide.Arc <= 0f || guide.Arc > 360f) throw new ArgumentException($"Guide {guide.Id}: arc is 0 to 360 degrees");
             if (!Triggers.Contains(guide.Trigger)) throw new ArgumentException($"Guide {guide.Id}: trigger is enter, leave or stop, not '{guide.Trigger}'");
@@ -114,7 +121,7 @@ namespace cameraTools.Staging
 
         public List<Vector3> PathPoints()
         {
-            if (Points.Count >= 2) return Points.Select(p => StageTarget.SnapToGround(p)).ToList();
+            if (Points.Count >= 2) return KeepHeights ? Points : Points.Select(p => StageTarget.SnapToGround(p)).ToList();
             Marker marker = MarkerStore.Find(Path) ?? throw new ArgumentException($"No path marker '{Path}'");
             return marker.waypoints.Select(w => w.position).ToList();
         }

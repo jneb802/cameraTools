@@ -8,14 +8,14 @@ using UnityEngine;
 namespace cameraTools
 {
     /// <summary>
-    /// A named camera move around a subject: static, follow, orbit, push, pull, crane or fpv. The same math drives the live
+    /// A named camera move around a subject: static, follow, orbit, push, pull, crane, fpv or trail. The same math drives the live
     /// camera (ct_rig) and shot files (their "rigs" list becomes camera keys), so a move looks the same in a live take and a
     /// replay render. Bearings are degrees clockwise from the subject's facing when the rig starts: 0 in front, 90 on its
     /// right, 180 behind, 270 on its left.
     /// </summary>
     internal sealed class RigSpec
     {
-        public static readonly string[] Kinds = { "static", "follow", "orbit", "push", "pull", "crane", "fpv" };
+        public static readonly string[] Kinds = { "static", "follow", "orbit", "push", "pull", "crane", "fpv", "trail" };
 
         public string Kind = "";
         /// <summary>Start time: replay seconds on the shot's camera clock (replay time plus every frozen second before it).</summary>
@@ -39,6 +39,10 @@ namespace cameraTools
         public Vector3? Position;
         public List<Vector3> Points = new();
         public bool LookAlongPath;
+        /// <summary>trail: seconds the camera takes to swing behind a new facing.</summary>
+        public float Lag = 0.8f;
+        /// <summary>trail: metres ahead of the subject's face that the camera aims at, so the frame shows where it looks.</summary>
+        public float LookAhead = 2f;
         /// <summary>The rig starts where the one before it ended on purpose (a jump cut). Without it a jump is refused.</summary>
         public bool Cut;
 
@@ -68,7 +72,10 @@ namespace cameraTools
                 case "pull": rig.From = 2.5f; rig.To = 6f; rig.Angle = 0f; break;
                 case "crane": rig.From = 0.6f; rig.To = 5f; rig.Distance = 5f; rig.Angle = 0f; break;
                 case "orbit": rig.Distance = 4f; break;
+                case "trail": rig.Distance = 3.2f; rig.Height = 2.1f; rig.LookHeight = 0.85f; break;
             }
+            rig.Lag = json.Value<float?>("lag") ?? rig.Lag;
+            rig.LookAhead = json.Value<float?>("look_ahead") ?? rig.LookAhead;
             rig.Angle = json.Value<float?>("angle") ?? rig.Angle;
             rig.Distance = json.Value<float?>("distance") ?? json.Value<float?>("radius") ?? rig.Distance;
             rig.Height = json.Value<float?>("height") ?? rig.Height;
@@ -124,6 +131,8 @@ namespace cameraTools
             if (Kind is "push" or "pull" && Mathf.Min(From, To) <= 0.3f) throw new ArgumentException($"Rig {Kind} distances must be more than 0.3 m");
             if (Kind == "fpv" && Points.Count < 2) throw new ArgumentException("An fpv rig needs at least two points");
             if (Kind == "static" && Position == null && Distance <= 0f) throw new ArgumentException("A static rig needs a position or a distance");
+            if (Kind == "trail" && TargetPoint != null) throw new ArgumentException("A trail rig follows an actor, not a point");
+            if (Lag < 0.05f || Lag > 10f) throw new ArgumentException($"lag {Lag} must be from 0.05 to 10 seconds");
             CreativeZoneCameraController.ParseEase(Ease);
         }
 
@@ -153,6 +162,8 @@ namespace cameraTools
                     return (subject + Bearing(Angle) * Mathf.Lerp(From, To, e) + Vector3.up * Height, look, 0f);
                 case "crane":
                     return (subject + Bearing(Angle) * Distance + Vector3.up * Mathf.Lerp(From, To, e), look, 0f);
+                case "trail":
+                    throw new InvalidOperationException("A trail rig keeps state between frames; step a TrailFollower instead of Pose");
                 case "fpv":
                 {
                     // Keep all three samples in one local frame. Subtracting world positions
@@ -202,5 +213,49 @@ namespace cameraTools
         }
 
         public string Describe() => $"rig={Kind} at={At.ToString("F2", CultureInfo.InvariantCulture)} seconds={(Seconds?.ToString("F2", CultureInfo.InvariantCulture) ?? "auto")} target={(TargetPoint is Vector3 p ? $"{p.x:F1},{p.y:F1},{p.z:F1}" : Target)}";
+    }
+
+    /// <summary>
+    /// The trail rig: a walking-tour camera behind and above the subject, like a game's third-person camera. It swings
+    /// behind the subject's facing over <see cref="RigSpec.Lag"/> seconds, so when the walker stops and turns to look at
+    /// something the camera comes round to show it, and at a dead end it swings round as the walker turns back. It aims
+    /// <see cref="RigSpec.LookAhead"/> metres in front of the subject's face. When a wall, a ceiling or a door frame is
+    /// between the subject's head and the camera, the camera moves in to just in front of it at once and eases back out
+    /// at <see cref="ReleaseSpeed"/>, so it never looks through a wall. Shots step it every 0.05 s from the rig's start, so
+    /// the same recording gives the same camera every time; the live ct_rig steps it every frame.
+    /// </summary>
+    internal sealed class TrailFollower
+    {
+        private const float SphereRadius = 0.25f;
+        private const float MinDistance = 0.7f;
+        private const float ReleaseSpeed = 1.2f;
+        private readonly RigSpec _rig;
+        private float? _yaw;
+        private float _distance;
+
+        public TrailFollower(RigSpec rig)
+        {
+            _rig = rig;
+            _distance = rig.Distance;
+        }
+
+        public float Yaw => _yaw ?? 0f;
+
+        public (Vector3 Position, Vector3 Look) Step(float dt, Vector3 feet, float facing, float bodyHeight)
+        {
+            _yaw = _yaw is float yaw ? yaw + Mathf.DeltaAngle(yaw, facing) * (1f - Mathf.Exp(-Mathf.Max(0f, dt) / _rig.Lag)) : facing;
+            Vector3 forward = Quaternion.Euler(0f, _yaw.Value, 0f) * Vector3.forward;
+            Vector3 head = feet + Vector3.up * bodyHeight * _rig.LookHeight;
+            Vector3 wanted = feet + Vector3.up * _rig.Height - forward * _rig.Distance;
+            Vector3 back = wanted - head;
+            float reach = back.magnitude;
+            float clear = reach;
+            if (reach > 0.01f && Physics.SphereCast(head, SphereRadius, back / reach, out RaycastHit hit, reach, Replay.Shots.Framing.SolidMask, QueryTriggerInteraction.Ignore))
+                clear = Mathf.Max(MinDistance, hit.distance - 0.05f);
+            float limit = clear / Mathf.Max(0.01f, reach) * _rig.Distance;
+            _distance = limit < _distance ? limit : Mathf.Min(limit, _distance + ReleaseSpeed * Mathf.Max(0f, dt));
+            float share = _distance / _rig.Distance;
+            return (head + back * share, head + forward * _rig.LookAhead);
+        }
     }
 }

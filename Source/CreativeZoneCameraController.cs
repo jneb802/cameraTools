@@ -19,6 +19,7 @@ namespace cameraTools
 
         // Live rigs (ct_rig): each runs for its seconds from its start, timed from when the run began.
         private readonly List<RigSpec> _rigs = new();
+        private TrailFollower? _trail;
         private float _rigClock;
         private int _rigIndex = -1;
         private Vector3 _rigStartPosition;
@@ -69,8 +70,12 @@ namespace cameraTools
                 _rigIndex = index;
                 _rigStartPosition = subject;
                 _rigStartYaw = yaw;
+                _trail = rig.Kind == "trail" ? new TrailFollower(rig) : null;
             }
-            (Vector3 position, Vector3 look, float roll) = rig.Pose((_rigClock - rig.At) / (end - rig.At), subject, height, _rigStartPosition, _rigStartYaw, yaw);
+            Vector3 position, look;
+            float roll = 0f;
+            if (_trail != null) (position, look) = _trail.Step(Time.deltaTime, subject, yaw, height);
+            else (position, look, roll) = rig.Pose((_rigClock - rig.At) / (end - rig.At), subject, height, _rigStartPosition, _rigStartYaw, yaw);
             if (rig.Fov is float fov) camera.m_fov = fov;
             Vector3 direction = look - position;
             Quaternion rotation = Quaternion.LookRotation(direction.sqrMagnitude > 1e-4f ? direction.normalized : camera.transform.forward, Vector3.up) * Quaternion.Euler(0f, 0f, roll);

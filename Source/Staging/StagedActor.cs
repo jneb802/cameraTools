@@ -267,6 +267,11 @@ namespace cameraTools.Staging
             {
                 case "walk":
                     action.ResolvePath();
+                    if (action.Route.Length > 0)
+                    {
+                        int opened = StageRoute.Load(action.Route).OpenRouteDoors();
+                        if (opened > 0) StageRunner.Instance?.Log(this, $"opened {opened} doors on route {action.Route}");
+                    }
                     Mode = StageMode.Walk;
                     StartLeg();
                     break;
@@ -472,6 +477,7 @@ namespace cameraTools.Staging
             if (Time.time < _pauseUntil)
             {
                 AI!.StopMoving();
+                if (HoldLook(action) is Vector3 sight) AI.LookTowards(sight - Position);
                 return;
             }
             Vector3 point = PointAt(_index);
@@ -614,7 +620,12 @@ namespace cameraTools.Staging
                 case StageMode.Walk:
                 {
                     StageAction action = Action!;
-                    if (Time.time < _pauseUntil) break;
+                    if (Time.time < _pauseUntil)
+                    {
+                        // A route stop: the walker turns to what a visitor would look at there.
+                        if (HoldLook(action) is Vector3 sight) TurnToward(player, sight - Position);
+                        break;
+                    }
                     Vector3 point = PointAt(_index);
                     Vector3 to = point - Position;
                     to.y = 0f;
@@ -823,6 +834,10 @@ namespace cameraTools.Staging
             from.y = 0f;
             return from.magnitude <= stop ? Position : goal - from.normalized * stop;
         }
+
+        /// <summary>What the walker looks at while it holds at the point it just reached, if the route gives one.</summary>
+        private Vector3? HoldLook(StageAction action) =>
+            _index >= 1 && _index - 1 < action.PointLooks.Count ? action.PointLooks[_index - 1] : null;
 
         private void StartLeg()
         {

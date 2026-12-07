@@ -498,6 +498,8 @@ namespace cameraTools.Replay.Shots
                 (float startTime, float startFrozen) = evaluator.FromClock(rig.At);
                 (Vector3 startPosition, float startYaw, float height) = Subject(evaluator, rig, startTime);
                 int count = Mathf.Max(1, Mathf.CeilToInt((end - rig.At) / Step - 0.001f));
+                TrailFollower? trail = rig.Kind == "trail" ? new TrailFollower(rig) : null;
+                float trailClock = rig.At;
                 for (int i = 0; i <= count; i++)
                 {
                     float clock = i == count ? end : rig.At + i * Step;
@@ -505,7 +507,9 @@ namespace cameraTools.Replay.Shots
                     if (i == count && index + 1 < rigs.Count && Mathf.Abs(rigs[index + 1].At - end) < 0.001f) continue;
                     (float time, float frozen) = evaluator.FromClock(clock);
                     (Vector3 subject, float yawNow, _) = Subject(evaluator, rig, time);
-                    (Vector3 position, Vector3 look, float roll) = rig.Pose((clock - rig.At) / (end - rig.At), subject, height, startPosition, startYaw, yawNow);
+                    (Vector3 position, Vector3 look, float roll) = trail != null
+                        ? StepTrail(evaluator, rig, trail, ref trailClock, clock, height)
+                        : rig.Pose((clock - rig.At) / (end - rig.At), subject, height, startPosition, startYaw, yawNow);
                     if (i == 0 && lastEnd is Vector3 previous && !rig.Cut && Vector3.Distance(previous, position) > MaxJoin)
                         throw new ArgumentException($"The camera jumps {Vector3.Distance(previous, position):F2} m where rig {rig.Kind} starts at {rig.At}; start it where the last rig ended or set cut=true");
                     keys.Add(Key(rig, time, frozen, evaluator, position, subject, look, roll));
@@ -513,24 +517,46 @@ namespace cameraTools.Replay.Shots
                     {
                         (float endTime, _) = evaluator.FromClock(end);
                         (Vector3 endSubject, float endYaw, _) = Subject(evaluator, rig, endTime);
-                        lastEnd = rig.Pose(1f, endSubject, height, startPosition, startYaw, endYaw).Position;
+                        lastEnd = trail != null ? StepTrail(evaluator, rig, trail, ref trailClock, end, height).Position
+                            : rig.Pose(1f, endSubject, height, startPosition, startYaw, endYaw).Position;
                     }
                 }
             }
             return keys;
         }
 
+        /// <summary>Steps a trail rig in <see cref="TrailStep"/> second steps up to <paramref name="clock"/>, so its swing and its
+        /// wall pull-in come out the same whatever the key spacing.</summary>
+        private static (Vector3 Position, Vector3 Look, float Roll) StepTrail(ShotEvaluator evaluator, RigSpec rig, TrailFollower trail, ref float trailClock, float clock, float height)
+        {
+            (Vector3 Position, Vector3 Look) pose = default;
+            bool first = trailClock <= rig.At + 1e-4f && clock <= rig.At + 1e-4f;
+            do
+            {
+                float next = first ? clock : Mathf.Min(trailClock + TrailStep, clock);
+                (float time, _) = evaluator.FromClock(next);
+                (Vector3 feet, float yaw, _) = Subject(evaluator, rig, time);
+                pose = trail.Step(next - trailClock, feet, yaw, height);
+                trailClock = next;
+                first = false;
+            } while (trailClock < clock - 1e-4f);
+            return (pose.Position, pose.Look, 0f);
+        }
+
+        internal const float TrailStep = 0.05f;
+
         /// <summary>A key whose position moves with the subject, so the camera keeps the rig's spacing between keys too.</summary>
         private static CameraKey Key(RigSpec rig, float time, float frozen, ShotEvaluator evaluator, Vector3 position, Vector3 subject, Vector3 look, float roll)
         {
-            bool actor = rig.TargetPoint == null && rig.Kind != "static" && !(rig.Kind == "fpv" && rig.WorldFrame);
+            // A trail camera stays where it is while the subject turns, so its keys are world points.
+            bool actor = rig.TargetPoint == null && rig.Kind != "static" && rig.Kind != "trail" && !(rig.Kind == "fpv" && rig.WorldFrame);
             JToken Point(Vector3 v) => new JArray(v.x, v.y, v.z);
             CameraKey key = new()
             {
                 t = time,
                 freeze = evaluator.FreezeAt(time) != null ? frozen : null,
                 position = actor ? new JObject { ["actor"] = rig.Target, ["offset"] = Point(position - subject) } : Point(position),
-                lookAt = rig.TargetPoint is Vector3 || rig.LookAlongPath
+                lookAt = rig.TargetPoint is Vector3 || rig.LookAlongPath || rig.Kind == "trail"
                     ? Point(look)
                     : new JObject { ["actor"] = rig.Target, ["height"] = rig.LookHeight },
                 fov = rig.Fov,

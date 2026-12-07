@@ -53,9 +53,9 @@ namespace cameraTools.Staging
                     Vector3 direction = flat / length;
                     for (float d = Spacing; d <= length + 0.001f; d += Spacing)
                     {
-                        Vector3 here = from + direction * Mathf.Min(d, length);
+                        Vector3 here = Vector3.Lerp(from, to, Mathf.Min(d, length) / length);
                         samples++;
-                        float ground = Ground(here, action.Actor, action.Name, issues) ?? previousGround;
+                        float ground = Ground(here, action.Actor, action.Name, issues, indoor: action.Route.Length > 0) ?? previousGround;
                         float rise = ground - previousGround, run = new Vector2(here.x - previous.x, here.z - previous.z).magnitude;
                         float slope = run > 0.01f ? Mathf.Atan2(Mathf.Abs(rise), run) * Mathf.Rad2Deg : 0f;
                         if (slope > MaxSlope) issues.Add($"issue type=steep actor={action.Actor} action={action.Name} at={Point(here)} value={slope.ToString("F0", Ci)} detail=ground slope over {MaxSlope:F0} degrees");
@@ -87,6 +87,7 @@ namespace cameraTools.Staging
             List<Vector3> route = new();
             if (places.TryGetValue(action.Actor, out Vector3 start)) route.Add(start);
             if (action.Points.Count > 0) route.AddRange(action.Points.Select(p => float.IsNaN(p.y) || p.y == 0f ? StageTarget.SnapToGround(p) : p));
+            else if (action.Route.Length > 0) route.AddRange(StageRoute.Load(action.Route).Walk().Points);
             else if (action.Path.Length > 0 && MarkerStore.Find(action.Path) is Marker marker) route.AddRange(marker.waypoints.Select(w => w.position));
             else if (action.To != null)
             {
@@ -104,10 +105,11 @@ namespace cameraTools.Staging
 
         /// <summary>The ground height at a point; reports water deeper than the actor can walk in. In a room far from the
         /// terrain (a dungeon), the floor under the point, not the room's roof.</summary>
-        private static float? Ground(Vector3 at, string actor, string action, List<string> issues)
+        private static float? Ground(Vector3 at, string actor, string action, List<string> issues, bool indoor = false)
         {
-            // In a dungeon the ray starts just above the route (its ceilings can be 3 m low); outside, high above the terrain.
-            bool room = StageFloor.PlayerAwayFromTerrain(out _);
+            // In a dungeon, or on a route through a build, the ray starts just above the route (ceilings can be 3 m low);
+            // outside, high above the terrain.
+            bool room = indoor || StageFloor.PlayerAwayFromTerrain(out _);
             Vector3 top = new(at.x, at.y + (room ? RoomLift : 50f), at.z);
             if (!Physics.Raycast(top, Vector3.down, out RaycastHit hit, 120f, Framing.SolidMask, QueryTriggerInteraction.Ignore)) return null;
             float water = Floating.GetLiquidLevel(hit.point);
