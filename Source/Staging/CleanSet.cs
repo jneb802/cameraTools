@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using HarmonyLib;
+using cameraTools.Replay;
 using UnityEngine;
 
 namespace cameraTools.Staging
@@ -38,7 +39,7 @@ namespace cameraTools.Staging
                     : HatchDebris.Contains(view.GetZDO().GetPrefab()) ? "chest_debris"
                     : character != null ? "creature"
                     : view.GetComponent<Ragdoll>() != null ? "ragdoll"
-                    : view.GetComponent<ItemDrop>() != null ? "drop"
+                    : ReplayRecorder.LooseDrop(view) != null ? "drop"
                     : null;
                 if (kind != null)
                     found.Add($"leftover {Utils.GetPrefabName(view.gameObject)} {kind} at={at.x.ToString("F1", ci)},{at.y.ToString("F1", ci)},{at.z.ToString("F1", ci)}");
