@@ -44,7 +44,7 @@ ct_shot play <file> [from] | stop | status | check <file> [aspect] [--pixels [ra
 ct_shot solve <intent file> [--no-pixels] [--keep N] | measure <render folder or .render.json> [aspect]
 ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] | render status | render cancel | render-all <folder> [options]
 ct_shot new <name> | key [time] | save [name]
-ct_replay state|status|media|structures|targets|where <user:id>|digest [rate]|map [time|from-to] [sizeMeters] [pixels]|scene-export [margin]|tag [label]|tags|untag <id>|events [death|attack|damage|hit] [user:id]|target [user:id]|find [user:id]|view [user:id] <aim|attach|front|third|projectile>|detach|recorded [on|off|status]|follow <user:id> <x> <y> <z> [local]|pause|play|seek <seconds>|speed <0.1-4>|music [index]|volume <0-1>|ui [show|hide|toggle|status]|exit
+ct_replay state|status|media|structures|targets|where <user:id>|digest [rate]|map [time|from-to] [sizeMeters] [pixels]|scene-export [margin]|tag [label]|tags|untag <id>|events [death|attack|damage|hit] [user:id]|target [user:id]|find [user:id]|view [user:id] <aim|attach|front|third|projectile>|detach|recorded [on|off|status]|follow <user:id> <x> <y> <z> [local]|pause|play|seek <seconds>|speed <0.1-16>|music [index]|volume <0-1>|ui [show|hide|toggle|status]|exit
 ```
 
 ### Replies
@@ -99,7 +99,7 @@ ct_replay exit               # ACCEPTED; poll until state=menu
 | Replay | Time, duration, Playing/Paused | `ct_replay status` |
 | Replay | Timeline slider | `ct_replay seek <seconds>` |
 | Replay | Play / Pause | `ct_replay play`, `ct_replay pause` |
-| Replay | Speed − / + | `ct_replay speed <0.1-4>` |
+| Replay | Speed − / + | `ct_replay speed <0.1-16>` |
 | Replay | Exit replay / Back to menu | `ct_replay exit` or `replay exit` |
 | Replay | Target dropdown | `ct_replay targets`, `ct_replay target <user:id>` |
 | Replay | Aim at, Attach here, Third person, Front, Projectile | `ct_replay view [user:id] <aim\|attach\|third\|front\|projectile>` |
@@ -341,7 +341,7 @@ A shot file is a camera move timed in replay seconds. While it plays it owns the
 | Field | Meaning |
 |---|---|
 | `start`, `end` | replay seconds the shot covers |
-| `speed` | `{t, speed}` keys in replay seconds, 0.05 to 4, blended smoothly between keys. Each replay second plays for `1 / speed` output seconds |
+| `speed` | `{t, speed}` keys in replay seconds, 0.05 to 16, blended smoothly between keys. Each replay second plays for `1 / speed` output seconds |
 | `camera` | keys at replay times; a key with `"freeze": s` sits `s` output seconds into the freeze at its `t`. `position` is a world point `[x, y, z]` or `{actor, offset, frame}`: an offset from the actor's feet, in world axes or, with `"frame": "actor"`, turned with the actor's facing. `lookAt` is a world point or `{actor, height, offset}` where `height` is a fraction of the body height (default 0.6); with `"between": "<user:id>"` it is the midpoint of the two actors, each at `height` of its own body (an actor that died holds its last place), so a two-shot stays on both fighters. `fov` in degrees (default 65), `roll` in degrees, `ease` (`linear`, `ease`, `in`, `out`) from this key to the next. Positions and aim follow a smooth curve through the keys; actor-relative keys follow the actor through the whole shot |
 | `rigs` | named camera moves instead of `camera` keys; see [Camera rigs](#camera-rigs) |
 | `freezes` | `{t, seconds}`: the fight stops at replay time `t` for `seconds` of output while the camera keeps moving (a frozen-moment orbit). See [Freezes](#freezes) |

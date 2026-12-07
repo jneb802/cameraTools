@@ -193,7 +193,7 @@ namespace cameraTools.Replay.Shots
             foreach (string actor in Shot.keepInFrame) _tracks.Get(actor);
             foreach (PropSpec prop in Shot.props) ShotProps.Validate(prop, _tracks);
             foreach (SpeedKey key in Shot.speed)
-                if (key.speed < 0.05f || key.speed > 4f) throw new ArgumentException($"Speed {key.speed} at {key.t} must be from 0.05 to 4");
+                if (key.speed < 0.05f || key.speed > ReplayPlayer.MaxSpeed) throw new ArgumentException($"Speed {key.speed} at {key.t} must be from 0.05 to {ReplayPlayer.MaxSpeed}");
             foreach (FreezeKey freeze in Shot.freezes)
             {
                 if (freeze.t < Shot.start || freeze.t >= Shot.end) throw new ArgumentException($"Freeze at {freeze.t} must be inside the shot, from its start to before its end ({Shot.start}-{Shot.end})");

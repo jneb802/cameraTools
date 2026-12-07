@@ -127,7 +127,7 @@ namespace cameraTools.Replay.Shots
 
         private static void SetTimeScale(float scale, bool frozen = false)
         {
-            Game.m_timeScale = frozen ? 0f : Mathf.Clamp(scale, 0.05f, 4f);
+            Game.m_timeScale = frozen ? 0f : Mathf.Clamp(scale, 0.05f, ReplayPlayer.MaxSpeed);
             // The game copies m_timeScale to Time.timeScale during its own update, a frame late; a freeze has to stop the
             // very next frame and the frame after it has to move again.
             if (frozen || Time.timeScale == 0f) Time.timeScale = Game.m_timeScale;

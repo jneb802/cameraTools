@@ -36,7 +36,7 @@ namespace cameraTools
             "replay browser <open|close|status> - the main menu Replays window. replay exit - leave the replay.",
             "ct_replay state - state=menu|loading|world|session|overlay, playing, browser and recording; answers in any state.",
             "ct_replay status - time, duration, paused, speed, camera, target, music and panel state. The commands below need a playing replay.",
-            "ct_replay play | pause | seek <0-duration> | speed <0.1-4> - playback.",
+            "ct_replay play | pause | seek <0-duration> | speed <0.1-16> - playback.",
             "ct_replay targets - every recorded actor as user:id kind prefab. ct_replay target [user:id] - select or report the target.",
             "ct_replay view [user:id] <aim|attach|front|third|projectile> - aim at or attach the camera to the target. ct_replay detach - free camera.",
             "ct_replay find [user:id] - pause and seek to where the target first appears.",
