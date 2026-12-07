@@ -48,6 +48,11 @@ namespace cameraTools.Replay
         private ReplayMediaRecorder? _media;
         private static readonly Dictionary<int, GameObject?> SpawnedAreas = new();
 
+        /// <summary>The object's item when it is a loose dropped item. A placed feast or an item placed with the
+        /// serving platter is also an ItemDrop, but the game made it a piece: it is a structure, not a drop.</summary>
+        internal static ItemDrop? LooseDrop(Component obj) =>
+            obj.GetComponent<ItemDrop>() is ItemDrop drop && !drop.IsPiece() ? drop : null;
+
         /// <summary>The prefab when it is an area object (it carries an Aoe), otherwise null; cached per prefab.</summary>
         private static GameObject? SpawnedArea(int prefabHash)
         {
@@ -304,7 +309,7 @@ namespace cameraTools.Replay
                 var character = nview.GetComponent<Character>();
                 Projectile projectile = nview.GetComponent<Projectile>();
                 Ragdoll ragdoll = nview.GetComponent<Ragdoll>();
-                ItemDrop drop = nview.GetComponent<ItemDrop>();
+                ItemDrop? drop = LooseDrop(nview);
                 if (character == null && projectile == null && ragdoll == null && drop == null)
                 {
                     // Area objects a projectile spawns on impact (a staff's lightning strike) are short-lived network

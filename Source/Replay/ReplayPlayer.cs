@@ -353,6 +353,7 @@ namespace cameraTools.Replay
                     }
                     continue;
                 }
+                if (PlacedInWorld(a)) continue;
                 currentEntities.Add(key);
 
                 _ghostManager.GetOrCreateGhost(a.ZdoUserID, a.ZdoID, a.PrefabHash, a.Position, a.Rotation);
@@ -393,7 +394,7 @@ namespace cameraTools.Replay
             {
                 if (_playbackTime < frameB.Time) continue;
                 var key = (b.ZdoUserID, b.ZdoID);
-                if (currentEntities.Contains(key) || (_scene != null && _scene.Contains(b.ZdoUserID, b.ZdoID)))
+                if (currentEntities.Contains(key) || (_scene != null && _scene.Contains(b.ZdoUserID, b.ZdoID)) || PlacedInWorld(b))
                     continue;
 
                 currentEntities.Add(key);
@@ -433,7 +434,7 @@ namespace cameraTools.Replay
                 }
                 else
                     foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
-                        if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || view.GetComponent<ItemDrop>() != null))
+                        if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || ReplayRecorder.LooseDrop(view) != null))
                             Hide(view.gameObject);
             }
             CameraRig?.Update();
@@ -455,6 +456,12 @@ namespace cameraTools.Replay
             }
             if (Isolated) ReplaySession.FollowCamera();
         }
+
+        /// <summary>A recorded drop that the live world shows as a placed item. Replays recorded before placed feasts and
+        /// serving platter items counted as structures sampled them as drops; the live object draws them correctly.</summary>
+        private static bool PlacedInWorld(EntitySnapshot entity) =>
+            entity.Kind == 3 && ZNetScene.instance.FindInstance(new ZDOID(entity.ZdoUserID, entity.ZdoID)) is GameObject live
+            && live.GetComponent<ItemDrop>() != null && ReplayRecorder.LooseDrop(live.transform) == null;
 
         /// <summary>The object showing a recorded entity: its copy, or the real object the session rebuilt.</summary>
         internal GameObject? FindTarget(long user, uint id)

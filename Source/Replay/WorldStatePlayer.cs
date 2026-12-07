@@ -257,13 +257,15 @@ namespace cameraTools.Replay
 
         private static void ApplyVisualState(GameObject go, float healthFraction, int state)
         {
-            // WearNTear visual tier
+            // WearNTear visual tier. A piece without worn or broken models (portal_wood) points all three tiers at one
+            // object, so, like WearNTear.SetHealthVisual, turn off only the tiers that are not the shown object.
             var wnt = go.GetComponent<WearNTear>();
             if (wnt != null)
             {
-                if (wnt.m_new != null) wnt.m_new.SetActive(healthFraction > 0.75f);
-                if (wnt.m_worn != null) wnt.m_worn.SetActive(healthFraction > 0.25f && healthFraction <= 0.75f);
-                if (wnt.m_broken != null) wnt.m_broken.SetActive(healthFraction <= 0.25f);
+                GameObject shown = healthFraction > 0.75f ? wnt.m_new : healthFraction > 0.25f ? wnt.m_worn : wnt.m_broken;
+                foreach (GameObject tier in new[] { wnt.m_new, wnt.m_worn, wnt.m_broken })
+                    if (tier != null && tier != shown) tier.SetActive(false);
+                if (shown != null) shown.SetActive(true);
             }
 
             // Door state

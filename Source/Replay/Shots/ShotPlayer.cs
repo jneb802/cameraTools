@@ -235,7 +235,7 @@ namespace cameraTools.Replay.Shots
             List<string> names = hide.Where(h => !string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
             {
-                if (view != null && ((drops && view.GetComponent<ItemDrop>() != null) || NameMatches(view.name, names))) Hide(view.gameObject);
+                if (view != null && ((drops && ReplayRecorder.LooseDrop(view) != null) || NameMatches(view.name, names))) Hide(view.gameObject);
             }
             if (names.Count == 0) return;
             // A name entry also hides any object with exactly that name that is not a scene root, such as the

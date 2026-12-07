@@ -485,7 +485,7 @@ namespace cameraTools.Staging
             if (drops)
             {
                 foreach (ItemDrop drop in ItemDrop.s_instances.ToList())
-                    if (drop != null && Vector3.Distance(drop.transform.position, centre) <= radius) { DestroyCreature(drop.gameObject); count++; }
+                    if (drop != null && !drop.IsPiece() && Vector3.Distance(drop.transform.position, centre) <= radius) { DestroyCreature(drop.gameObject); count++; }
             }
             // Objects an earlier take spawned (any take tag), and ragdolls left by deaths.
             foreach (ZNetView view in ZNetScene.instance.m_instances.Values.ToList())
