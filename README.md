@@ -639,7 +639,7 @@ ct_stage do player walk route=longhouse
 ct_stage guide path r route=longhouse   # draw the planned path on the live screen
 ```
 
-`plan` opens the doors within 6 m of the stops, waits for the leaves to swing, then asks the game's navigation mesh (the one creatures walk on, for a person-sized walker) for the full path between each pair of stops: through the open doors, up stairs and round furniture. The player must stand near the build, because the mesh is built only where the world is loaded. A leg with no full path stays a straight line and is listed as `issue type=no_path`; move a stop or add one in a doorway and plan again. Plans are kept in the file, so every walk follows the same points; a plan whose stops no longer match the stops is ignored until the route is planned again.
+`plan` opens the doors within 6 m of the stops, waits for the leaves to swing, then searches a 0.25 m grid over the floors for the path a player-sized walker (0.4 m radius, 1.8 m tall) can take between each pair of stops: each step may rise or drop at most 0.4 m, so stairs and ramps pass but furniture tops, ladders and walls do not, and the path keeps about 0.75 m from walls where it can. The game's navigation mesh is not used: it is made for creatures, climbs a hearth's top and squeezes through gaps where a player sticks. A stop that is a little inside furniture moves to the nearest place within 1.5 m where the walker fits. The player must stand near the build, because only loaded ground has colliders. A leg with no path stays a straight line and is listed as `issue type=no_path`; move a stop or add one in a doorway and plan again. Plans are kept in the file, so every walk follows the same points; a plan whose stops no longer match the stops is ignored until the route is planned again.
 
 A walk with `route=` follows the planned path (or the stops when it is not planned), stands `hold` seconds at each stop turning to its `look`, and `ct_stage check` measures it from just above the route, so the roof of the build does not count as the ground. In a scene, a route walk with a recording and a shot with a `trail` rig on the player make a walkthrough video:
 
@@ -649,7 +649,7 @@ A walk with `route=` follows the planned path (or the stops when it is not plann
   "actions": [ { "t": 0, "actor": "player", "do": "walk", "route": "longhouse" } ] }
 ```
 
-Set `"clear": false` in a base, so its tamed animals stay. A scene runs for at most 600 s.
+Set `"clear": false` in a base, so its tamed animals stay; the clean-set check before a recording then counts only objects that earlier takes tagged and chest debris, not the base's own animals or the food on its tables. A scene runs for at most 600 s.
 
 ### Staging in a mod room
 

@@ -110,7 +110,7 @@ namespace cameraTools.Staging
             }
 
             string name = recordName ?? scene.Record?.Name ?? "";
-            if (name.Length > 0) CheckCleanSet(centre, scene.ClearRadius);
+            if (name.Length > 0) CheckCleanSet(centre, scene.ClearRadius, tagsOnly: !scene.Clear);
             _pending.AddRange(scene.Actions);
             float lead = scene.Record?.Lead ?? 1f;
             _tail = scene.Record?.Tail ?? 2f;
@@ -148,10 +148,10 @@ namespace cameraTools.Staging
         /// Refuses to record a take whose set still holds what an earlier take left (chest debris, a chest's spawner,
         /// tagged props, creatures). The scene's actors and props are removed again, so nothing of this run stays.
         /// </summary>
-        private void CheckCleanSet(Vector3 centre, float radius)
+        private void CheckCleanSet(Vector3 centre, float radius, bool tagsOnly)
         {
             HashSet<GameObject> own = new(_props.Values.Where(prop => prop != null));
-            List<string> leftovers = CleanSet.Leftovers(centre, radius, own);
+            List<string> leftovers = CleanSet.Leftovers(centre, radius, own, tagsOnly);
             if (leftovers.Count == 0)
             {
                 Log(null, $"clean set: nothing left from earlier takes within {radius:F0} m");

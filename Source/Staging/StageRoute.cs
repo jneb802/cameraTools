@@ -20,8 +20,8 @@ namespace cameraTools.Staging
 
     /// <summary>
     /// A walk through a build, in BepInEx/config/cameraTools/routes/&lt;name&gt;.json. The author writes the stops: where
-    /// the walker goes, how long it stands at each one and what it looks at there. <c>ct_stage route plan</c> asks the
-    /// game's navigation mesh for the walkable path between each pair of stops (through open doors, up stairs, round
+    /// the walker goes, how long it stands at each one and what it looks at there. <c>ct_stage route plan</c> finds the
+    /// path a player can walk between each pair of stops (<see cref="RouteGrid"/>: through open doors, up stairs, round
     /// furniture) and writes it into the file as "planned", so every walk of the route follows the same points.
     /// </summary>
     internal sealed class StageRoute
@@ -29,9 +29,8 @@ namespace cameraTools.Staging
         private static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
         /// <summary>A door this close to the planned path is opened before the walk.</summary>
         private const float DoorReach = 1.5f;
-        /// <summary>Doors this close to the stops' bounds are opened before planning, so the navigation mesh has the openings.</summary>
+        /// <summary>Doors this close to the stops' bounds are opened before planning, so the path search sees the openings.</summary>
         private const float PlanDoorMargin = 6f;
-        private const float LegTimeout = 12f;
 
         public string Name = "";
         public string Pace = "walk";
@@ -84,8 +83,10 @@ namespace cameraTools.Staging
                 route.Planned = (planned["points"] as JArray ?? new JArray()).Select(p => Vector(p) ?? Vector3.zero).ToList();
                 route.PlannedStops = (planned["stops"] as JArray ?? new JArray()).Select(i => (int)i).ToList();
                 route.PlannedDoors = (planned["doors"] as JArray ?? new JArray()).Select(p => Vector(p) ?? Vector3.zero).ToList();
-                // A plan made before the stops changed no longer matches them.
-                if (route.PlannedStops.Count != route.Stops.Count || route.PlannedStops.Any(i => i < 0 || i >= route.Planned.Count))
+                // A plan made before the stops changed no longer matches them (a planned stop is at most 1.5 m from its
+                // stop, where the walker fits).
+                if (route.PlannedStops.Count != route.Stops.Count || route.PlannedStops.Any(i => i < 0 || i >= route.Planned.Count)
+                    || route.Stops.Where((stop, i) => Vector3.Distance(stop.At, route.Planned[route.PlannedStops[i]]) > 2f).Any())
                 {
                     route.Planned.Clear();
                     route.PlannedStops.Clear();
@@ -177,18 +178,12 @@ namespace cameraTools.Staging
         // ---- planning ----
 
         /// <summary>
-        /// Plans the route: opens the doors near the stops, waits for the navigation mesh to include the openings, then asks
-        /// for the path between each pair of stops as a person-sized walker (Humanoid agent). Writes "planned" into the route
-        /// file. A leg with no full path is kept as a straight line and listed in the issues.
+        /// Plans the route: opens the doors near the stops, then finds the path a player-sized walker can take between each
+        /// pair of stops. Writes "planned" into the route file. A leg with no path is kept as a straight line and listed in
+        /// the issues.
         /// </summary>
         public IEnumerator Plan(Action<string> done)
         {
-            Pathfinding pathfinding = Pathfinding.instance;
-            if (pathfinding == null)
-            {
-                done("ERROR: unavailable: the game's path finding is not loaded");
-                yield break;
-            }
             PlanIssues.Clear();
             int opened = 0;
             if (OpenDoors)
@@ -203,34 +198,29 @@ namespace cameraTools.Staging
                     door.m_nview.InvokeRPC("UseDoor", true);
                     opened++;
                 }
-                // The leaves swing open over about a second; the mesh tiles rebuild after they are poked again.
-                if (opened > 0) yield return new WaitForSeconds(1.5f);
             }
+            // The door leaves swing open over about a second; the search must see the open doorways.
+            if (opened > 0) yield return new WaitForSeconds(1.5f);
             List<Vector3> points = new() { Stops[0].At };
             List<int> stopIndex = new() { 0 };
-            List<Vector3> leg = new();
             for (int i = 1; i < Stops.Count; i++)
             {
-                Vector3 from = Stops[i - 1].At, to = Stops[i].At;
-                bool found = false;
-                float until = Time.time + LegTimeout;
-                while (Time.time < until)
+                Vector3 from = points[points.Count - 1], to = Stops[i].At;
+                // A stop may sit a little inside furniture or a wall: start and end at the nearest place the walker fits.
+                Vector3? start = RouteGrid.Stand(from), end = RouteGrid.Stand(to);
+                List<Vector3>? leg = null;
+                if (start != null && end != null)
                 {
-                    // GetPath pokes the tiles at both ends; tiles build over the next frames, so a first miss is normal.
-                    if (pathfinding.GetPath(from, to, leg, Pathfinding.AgentType.Humanoid, requireFullPath: true) && leg.Count >= 2)
-                    {
-                        found = true;
-                        break;
-                    }
-                    yield return new WaitForSeconds(0.25f);
+                    IEnumerator<object?> search = RouteGrid.Find(start.Value, end.Value, found => leg = found);
+                    while (search.MoveNext()) yield return null;
                 }
-                if (found)
+                if (leg != null)
                 {
-                    // The mesh snaps the ends to its surface; keep the authored stop itself as the leg's end.
-                    for (int k = 1; k < leg.Count - 1; k++)
-                        if (Vector3.Distance(leg[k], points[points.Count - 1]) > 0.3f) points.Add(leg[k]);
+                    foreach (Vector3 corner in leg.Skip(1).Take(leg.Count - 2))
+                        if (Vector3.Distance(corner, points[points.Count - 1]) > 0.3f) points.Add(corner);
+                    to = end!.Value;
                 }
-                else PlanIssues.Add($"issue type=no_path leg={i}/{Stops.Count - 1} from={Point(from)} to={Point(to)} detail=no full walkable path; walked as a straight line");
+                else PlanIssues.Add($"issue type=no_path leg={i}/{Stops.Count - 1} from={Point(from)} to={Point(to)} detail={(start == null || end == null ? "the walker does not fit at a stop" : "no walkable path for a player")}; walked as a straight line");
                 points.Add(to);
                 stopIndex.Add(points.Count - 1);
             }

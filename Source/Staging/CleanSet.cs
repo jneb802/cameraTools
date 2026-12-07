@@ -20,9 +20,11 @@ namespace cameraTools.Staging
 
         /// <summary>
         /// Objects in the set that an earlier take left: any tagged object that is not one of this run's own
-        /// actors and props, chest debris, and creatures, ragdolls and dropped items that are not staged.
+        /// actors and props, chest debris, and creatures, ragdolls and dropped items that are not staged. With
+        /// <paramref name="tagsOnly"/> (a scene that does not clear, such as a walk through a lived-in base), only tagged
+        /// objects and chest debris count: the base's own animals and the food laid out on its tables belong to the set.
         /// </summary>
-        public static List<string> Leftovers(Vector3 centre, float radius, ICollection<GameObject> own)
+        public static List<string> Leftovers(Vector3 centre, float radius, ICollection<GameObject> own, bool tagsOnly)
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
             List<string> found = new();
@@ -36,6 +38,7 @@ namespace cameraTools.Staging
                 string take = view.GetZDO().GetString(StageRunner.TakeKey);
                 string? kind = take.Length > 0 ? $"take={take}"
                     : HatchDebris.Contains(view.GetZDO().GetPrefab()) ? "chest_debris"
+                    : tagsOnly ? null
                     : character != null ? "creature"
                     : view.GetComponent<Ragdoll>() != null ? "ragdoll"
                     : view.GetComponent<ItemDrop>() != null ? "drop"
