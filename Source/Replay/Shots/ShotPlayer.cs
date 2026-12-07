@@ -229,8 +229,8 @@ namespace cameraTools.Replay.Shots
 
         private void HideRequested()
         {
-            if (_evaluator == null || _evaluator.Shot.hide.Count == 0 || ZNetScene.instance == null) return;
-            List<string> hide = _evaluator.Shot.hide;
+            if (_evaluator == null || ZNetScene.instance == null) return;
+            List<string> hide = _evaluator.Shot.HiddenNames();
             bool drops = hide.Any(h => string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase));
             List<string> names = hide.Where(h => !string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
@@ -577,6 +577,7 @@ namespace cameraTools.Replay.Shots
                 if (time.IsFrozen && time.Frozen > 0f && evaluator.FreezeAt(time.Replay) is not FreezeKey) throw new ArgumentException($"The shot has no freeze at {time.Replay}");
             }
             _shotPath = path;
+            cameraToolsPlugin.TemplateLogger.LogInfo($"[Shots] Preview {evaluator.Shot.name} with {cameraToolsPlugin.BuildLabel}");
             List<ShotTime> ordered = times.Select(t => new ShotTime((float)Math.Round(t.Replay, 2), (float)Math.Round(t.Frozen, 2), t.IsFrozen && t.Frozen > 0f))
                 .GroupBy(t => (t.Replay, t.Frozen)).Select(group => group.First()).OrderBy(t => t.Replay).ThenBy(t => t.Frozen).ToList();
             StartCoroutine(PreviewRoutine(evaluator, ordered, options));
@@ -727,6 +728,7 @@ namespace cameraTools.Replay.Shots
             if (_rendering) { _queue.Enqueue((path, options)); return $"ACCEPTED: queued {Path.GetFileName(path)} position={_queue.Count}"; }
             _shotPath = path;
             _rendering = true;
+            cameraToolsPlugin.TemplateLogger.LogInfo($"[Shots] Render {evaluator.Shot.name} with {cameraToolsPlugin.BuildLabel}");
             StartCoroutine(RenderRoutine(evaluator, options, warning));
             return $"ACCEPTED: rendering {evaluator.Shot.name}; poll ct_shot render status until it reports OK" + (warning != null ? "; WARNING: " + warning : "");
         }
@@ -889,7 +891,7 @@ namespace cameraTools.Replay.Shots
                     WriteCues(Path.Combine(root, shot.name + ".cues.json"), evaluator);
                     File.WriteAllText(Path.Combine(root, shot.name + ".render.json"), JsonConvert.SerializeObject(new Dictionary<string, object>
                     {
-                        ["shot"] = shot, ["shotFile"] = _shotPath, ["aspect"] = Math.Round(Screen.width / (float)Mathf.Max(1, Screen.height), 4), ["fps"] = options.Fps, ["supersample"] = options.Supersample, ["width"] = Screen.width * options.Supersample, ["height"] = Screen.height * options.Supersample,
+                        ["shot"] = shot, ["shotFile"] = _shotPath, ["cameraTools"] = cameraToolsPlugin.BuildLabel, ["aspect"] = Math.Round(Screen.width / (float)Mathf.Max(1, Screen.height), 4), ["fps"] = options.Fps, ["supersample"] = options.Supersample, ["width"] = Screen.width * options.Supersample, ["height"] = Screen.height * options.Supersample,
                         ["frames"] = index, ["outputSeconds"] = Math.Round(index * step, 4), ["audio"] = audio.Count > 0 ? Path.GetFileName(wav) : audioMethod,
                         ["audioMethod"] = audioMethod, ["renderSeconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2), ["cancelled"] = _cancel,
                         ["warnings"] = warning != null ? new List<string> { warning } : new List<string>(), ["frameLog"] = frameLog

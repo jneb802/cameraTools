@@ -16,7 +16,7 @@ namespace cameraTools
     public class cameraToolsPlugin : BaseUnityPlugin
     {
         private const string ModName = "cameraTools";
-        private const string ModVersion = "1.2.0";
+        private const string ModVersion = "1.2.1";
         private const string Author = "modAuthorName";
         private const string ModGUID = Author + "." + ModName;
         private static string ConfigFileName = ModGUID + ".cfg";
@@ -26,6 +26,9 @@ namespace cameraTools
 
         public static readonly ManualLogSource TemplateLogger = BepInEx.Logging.Logger.CreateLogSource(ModName);
         internal static cameraToolsPlugin Instance = null!;
+
+        /// <summary>The version and DLL build time, logged at the start of each render and preview so a render from an old build is visible.</summary>
+        internal static string BuildLabel => $"cameraTools {ModVersion} built {File.GetLastWriteTimeUtc(typeof(cameraToolsPlugin).Assembly.Location):yyyy-MM-dd HH:mm} UTC";
 
         public static ConfigEntry<KeyboardShortcut> PanelToggleKey = null!;
         public static ConfigEntry<float> DefaultSmoothness = null!;
