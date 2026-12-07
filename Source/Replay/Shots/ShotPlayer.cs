@@ -226,9 +226,8 @@ namespace cameraTools.Replay.Shots
         // Child objects found by exact name, and when the scene is searched again.
         private readonly HashSet<GameObject> _hiddenChildren = new();
         private float _nextChildSearch;
-        // Piece renderers and lights on the hidden side of the shot's cut planes, and when the scene is searched again.
+        // Piece renderers and lights on the hidden side of the shot's cut planes.
         private readonly HashSet<Component> _cutParts = new();
-        private float _nextCutSearch;
 
         private void HideRequested()
         {
@@ -265,22 +264,20 @@ namespace cameraTools.Replay.Shots
 
         /// <summary>
         /// Hides the renderers and lights of building pieces on the hidden side of the shot's cut planes. Replayed
-        /// pieces appear while the shot runs, so the scene is searched again at most twice a second.
+        /// pieces appear, and are made again after a seek, while the shot runs, so the scene is searched every frame:
+        /// a piece on the hidden side never shows for a frame.
         /// </summary>
         private void HideCut()
         {
             List<CutPlane> cut = _evaluator!.Shot.cut;
             if (cut.Count == 0) return;
-            if (Time.realtimeSinceStartup >= _nextCutSearch)
+            _cutParts.RemoveWhere(part => part == null);
+            foreach (Piece piece in UnityEngine.Object.FindObjectsOfType<Piece>())
             {
-                _nextCutSearch = Time.realtimeSinceStartup + 0.5f;
-                foreach (Piece piece in UnityEngine.Object.FindObjectsOfType<Piece>())
-                {
-                    foreach (Renderer renderer in piece.GetComponentsInChildren<Renderer>(true))
-                        if (cut.Any(plane => plane.Hides(renderer.bounds.center))) _cutParts.Add(renderer);
-                    foreach (Light light in piece.GetComponentsInChildren<Light>(true))
-                        if (cut.Any(plane => plane.Hides(light.transform.position))) _cutParts.Add(light);
-                }
+                foreach (Renderer renderer in piece.GetComponentsInChildren<Renderer>(true))
+                    if (cut.Any(plane => plane.Hides(renderer.bounds.center))) _cutParts.Add(renderer);
+                foreach (Light light in piece.GetComponentsInChildren<Light>(true))
+                    if (cut.Any(plane => plane.Hides(light.transform.position))) _cutParts.Add(light);
             }
             foreach (Component part in _cutParts)
             {
@@ -323,7 +320,6 @@ namespace cameraTools.Replay.Shots
             _hiddenChildren.Clear();
             _nextChildSearch = 0f;
             _cutParts.Clear();
-            _nextCutSearch = 0f;
         }
 
         private void LateUpdate()
