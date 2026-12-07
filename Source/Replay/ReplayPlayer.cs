@@ -55,6 +55,9 @@ namespace cameraTools.Replay
         private List<Highlight>? _highlights;
         internal List<Highlight> Highlights => _highlights ??= FilePath != null ? Replay.Highlights.Load(FilePath) : new List<Highlight>();
         internal void InvalidateHighlights() => _highlights = null;
+        /// <summary>Fastest replay speed for shots, ct_replay speed and the speed control. Replay state applies every event up to
+        /// the current time each frame, so a large step per frame does not skip piece placements or spawns.</summary>
+        internal const float MaxSpeed = 16f;
         /// <summary>When set, a shot drives the replay clock instead of real time and the speed control.</summary>
         internal Func<float, float>? Clock;
         public ReplayCameraRig? CameraRig { get; private set; }
@@ -279,9 +282,9 @@ namespace cameraTools.Replay
 
         public void AdjustSpeed(float delta)
         {
-            _playbackSpeed = Mathf.Clamp(_playbackSpeed + delta, 0.1f, 4f);
+            _playbackSpeed = Mathf.Clamp(_playbackSpeed + delta, 0.1f, MaxSpeed);
         }
-        public void SetSpeed(float speed) => _playbackSpeed = Mathf.Clamp(speed, 0.1f, 4f);
+        public void SetSpeed(float speed) => _playbackSpeed = Mathf.Clamp(speed, 0.1f, MaxSpeed);
 
         private void LateUpdate()
         {

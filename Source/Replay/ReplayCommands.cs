@@ -11,7 +11,7 @@ namespace cameraTools.Replay
 {
     public static class ReplayCommands
     {
-        internal const string ReplayUsage = "ct_replay record|state|status|media|structures|targets|where <user:id>|map [time|from-to] [sizeMeters] [pixels]|scene-export [margin]|digest [rate]|tag [label]|tags|untag <id>|events [death|attack|damage|hit] [user:id]|target [user:id]|find [user:id]|view [user:id] <aim|attach|front|third|projectile>|detach|recorded [on|off|status]|follow <user:id> <x> <y> <z> [local]|pause|play|seek <seconds>|speed <0.1-4>|music [index]|volume <0-1>|ui [show|hide|toggle|status]|effects [list|hidden|hide <names>|show <names|all>]|structure add <name> <x> <y> <z> [yaw] [--save]|exit";
+        internal const string ReplayUsage = "ct_replay record|state|status|media|structures|targets|where <user:id>|map [time|from-to] [sizeMeters] [pixels]|scene-export [margin]|digest [rate]|tag [label]|tags|untag <id>|events [death|attack|damage|hit] [user:id]|target [user:id]|find [user:id]|view [user:id] <aim|attach|front|third|projectile>|detach|recorded [on|off|status]|follow <user:id> <x> <y> <z> [local]|pause|play|seek <seconds>|speed <0.1-16>|music [index]|volume <0-1>|ui [show|hide|toggle|status]|effects [list|hidden|hide <names>|show <names|all>]|structure add <name> <x> <y> <z> [yaw] [--save]|exit";
         internal const string RecordUsage = "record [name] | record start [name] [--rate 30|60] [--allowfly] | record stop | record status";
         internal const string FileUsage = "replay <file> | replay list | replay info <file> | replay events <file> | replay digest <file> [rate] | replay downsample <file> <new name> | replay folder | replay browser <open|close|status> | replay exit";
 
@@ -194,7 +194,7 @@ namespace cameraTools.Replay
                         case "play": player.SetPaused(false); break;
                         case "detach": player.Detach(); break;
                         case "seek": player.Seek(CommandText.Number(CommandText.Arg(args, 2, "ct_replay seek <seconds>"), 0, player.Duration, "Seek time")); break;
-                        case "speed": player.SetSpeed(CommandText.Number(CommandText.Arg(args, 2, "ct_replay speed <0.1-4>"), 0.1f, 4f, "Speed")); break;
+                        case "speed": player.SetSpeed(CommandText.Number(CommandText.Arg(args, 2, "ct_replay speed <0.1-16>"), 0.1f, ReplayPlayer.MaxSpeed, "Speed")); break;
                         case "follow":
                             (long user, uint id) = CommandText.Actor(CommandText.Arg(args, 2, "ct_replay follow <user:id> <x> <y> <z> [local]"));
                             Vector3 offset = new(Coordinate(args, 3), Coordinate(args, 4), Coordinate(args, 5));
