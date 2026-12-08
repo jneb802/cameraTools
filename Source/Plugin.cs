@@ -81,6 +81,7 @@ namespace cameraTools
             cameraTools.Replay.Shots.ShotCommands.Register();
             MarkerCommands.Register();
             StageCommands.Register();
+            PieceRender.Register();
         }
 
         private void OnDestroy()
