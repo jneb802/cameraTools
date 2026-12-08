@@ -26,7 +26,7 @@ namespace cameraTools
             "ct_prepare [x y z] - free camera on, HUD off, then status relative to the origin.",
             "ct_status [x y z] - camera position, distance, angles and aim error relative to the origin (default 0 0 0).",
             "ct_place <cameraX cameraY cameraZ> <lookX lookY lookZ> - place the camera and aim it.",
-            "ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status - live camera move around target=player|<stage actor>|x,y,z. Keys: seconds angle distance height turn from to offset=x,y,z frame=actor|world points=x,y,z;x,y,z look=target|path look_height fov ease. run reads BepInEx/config/cameraTools/rigs/<file>.json, a list of rigs with 'at' seconds.",
+            "ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status - live camera move around target=player|<stage actor>|x,y,z. Keys: seconds angle distance height turn from to offset=x,y,z frame=actor|world points=x,y,z;x,y,z look=target|path weave weaves look_height fov ease. run reads BepInEx/config/cameraTools/rigs/<file>.json, a list of rigs with 'at' seconds.",
             "ct_screenshot [filename] - PNG into BepInEx/config/cameraTools/screenshots.",
             "ct_settings list | get <Section.Key> | set <Section.Key> <value> - cameraTools config; set saves the file.",
             "ct_replay record or record: " + ReplayCommands.RecordUsage + ". Add --allowfly to permit a player in debug fly mode. record stop - save it (ACCEPTED; poll record status until state=idle).",

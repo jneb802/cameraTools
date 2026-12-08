@@ -576,7 +576,7 @@ namespace cameraTools.Replay.Shots
                 t = time,
                 freeze = evaluator.FreezeAt(time) != null ? frozen : null,
                 position = actor ? new JObject { ["actor"] = rig.Target, ["offset"] = Point(position - subject) } : Point(position),
-                lookAt = rig.TargetPoint is Vector3 || rig.LookAlongPath || rig.Kind == "trail"
+                lookAt = rig.TargetPoint is Vector3 || rig.LookAlongPath || rig.Kind == "trail" || rig.Weave > 0f
                     ? Point(look)
                     : new JObject { ["actor"] = rig.Target, ["height"] = rig.LookHeight },
                 fov = rig.Fov,
