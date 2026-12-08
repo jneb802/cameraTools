@@ -571,6 +571,8 @@ Each event goes to `ct_stage log`, to the take's highlights and to the replay's 
 | `place` | teleport to `at`, facing `toward` or `facing` | `at`, `toward`, `facing` |
 | `equip` | equip an item from the inventory; a creature that does not carry the item is given one first, so it can hold a lantern or a torch | `item` (prefab name) |
 | `unequip` | put an equipped item away, or `all` of them (a Dvergr's crossbow, for a scene where it should not be armed) | `item` (prefab name or `all`) |
+| `sheathe` | Valheim's hide key: the held items go onto the back (the replay records them there) | none |
+| `draw` | take the sheathed items back into the hands with the draw animation; an attack before this uses fists | none |
 | `health` | set the actor's health (raising its maximum if needed), for example to bring on a boss phase or set up a one-hit kill | `value` |
 
 The move table (`tools/move_table.py`, generated from the Valheim Unity rip into `Data/moves/` and embedded in the DLL) gives each character's attack lengths, hit frames and reach: `uv run tools/move_table.py --print Charred_Melee`. Run it again after a game update changes the animations.

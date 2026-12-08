@@ -347,6 +347,17 @@ namespace cameraTools.Staging
                         Unequip(actor, action.Item);
                         ActionFinished(action);
                         break;
+                    case "sheathe":
+                        // Valheim's hide key: the held items go to the back, where VisEquipment draws them and a replay records them.
+                        if (actor.Character is not Humanoid sheathing) throw new InvalidOperationException($"{actor.Id} cannot hold items");
+                        sheathing.HideHandItems(onlyRightHand: false, animation: true);
+                        ActionFinished(action);
+                        break;
+                    case "draw":
+                        if (actor.Character is not Humanoid drawing) throw new InvalidOperationException($"{actor.Id} cannot hold items");
+                        drawing.ShowHandItems(onlyRightHand: false, animation: true);
+                        ActionFinished(action);
+                        break;
                     default:
                         actor.Begin(action);
                         break;
