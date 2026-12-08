@@ -43,6 +43,10 @@ namespace cameraTools
         public float Lag = 0.8f;
         /// <summary>trail: metres ahead of the subject's face that the camera aims at, so the frame shows where it looks.</summary>
         public float LookAhead = 2f;
+        /// <summary>fpv: the pilot's yaw swing, degrees each side of the flight's look direction (0 holds the look steady).</summary>
+        public float Weave;
+        /// <summary>fpv: full left-right swings over the rig's length.</summary>
+        public float Weaves = 2f;
         /// <summary>The rig starts where the one before it ended on purpose (a jump cut). Without it a jump is refused.</summary>
         public bool Cut;
 
@@ -74,6 +78,8 @@ namespace cameraTools
                 case "orbit": rig.Distance = 4f; break;
                 case "trail": rig.Distance = 3.2f; rig.Height = 2.1f; rig.LookHeight = 0.85f; break;
             }
+            rig.Weave = json.Value<float?>("weave") ?? rig.Weave;
+            rig.Weaves = json.Value<float?>("weaves") ?? rig.Weaves;
             rig.Lag = json.Value<float?>("lag") ?? rig.Lag;
             rig.LookAhead = json.Value<float?>("look_ahead") ?? rig.LookAhead;
             rig.Angle = json.Value<float?>("angle") ?? rig.Angle;
@@ -130,6 +136,9 @@ namespace cameraTools
             if (Kind is "pull" && !(From < To)) throw new ArgumentException($"A pull moves away: from ({From}) must be less than to ({To})");
             if (Kind is "push" or "pull" && Mathf.Min(From, To) <= 0.3f) throw new ArgumentException($"Rig {Kind} distances must be more than 0.3 m");
             if (Kind == "fpv" && Points.Count < 2) throw new ArgumentException("An fpv rig needs at least two points");
+            if (Weave != 0f && Kind != "fpv") throw new ArgumentException($"weave is an fpv option, not {Kind}");
+            if (Weave < 0f || Weave > 60f) throw new ArgumentException($"weave {Weave} must be from 0 to 60 degrees");
+            if (Weaves <= 0f || Weaves > 20f) throw new ArgumentException($"weaves {Weaves} must be above 0 and at most 20");
             if (Kind == "static" && Position == null && Distance <= 0f) throw new ArgumentException("A static rig needs a position or a distance");
             if (Kind == "trail" && TargetPoint != null) throw new ArgumentException("A trail rig follows an actor, not a point");
             if (Lag < 0.05f || Lag > 10f) throw new ArgumentException($"lag {Lag} must be from 0.05 to 10 seconds");
@@ -193,6 +202,13 @@ namespace cameraTools
                         travel = yaw * travel;
                     }
                     Vector3 target = LookAlongPath && travel.sqrMagnitude > 1e-6f ? position + travel.normalized * 10f : look;
+                    if (Weave > 0f)
+                    {
+                        // The pilot yaws the drone left and right while it flies; it banks a little into each swing.
+                        float phase = 2f * Mathf.PI * Weaves * e;
+                        target = position + Quaternion.Euler(0f, Weave * Mathf.Sin(phase), 0f) * (target - position);
+                        roll = Mathf.Clamp(roll - Weave * 0.35f * Mathf.Cos(phase), -25f, 25f);
+                    }
                     return (position, target, roll);
                 }
             }

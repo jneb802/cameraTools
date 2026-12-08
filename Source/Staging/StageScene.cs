@@ -142,7 +142,7 @@ namespace cameraTools.Staging
         /// attack was blocked or parried (they belong to the attacker). staggered, recovered (an attack or a stagger
         /// ended), arrived (a walk or a footwork move reached its point), in_range (the opponent came within the
         /// weapon's reach), died, done (the action finished; the bare label means the same).</summary>
-        public static readonly string[] Names = { "windup", "hit", "blocked", "parried", "staggered", "recovered", "arrived", "in_range", "died", "done" };
+        public static readonly string[] Names = { "windup", "hit", "blocked", "parried", "staggered", "recovered", "arrived", "in_range", "died", "done", "jumped", "landed" };
 
         /// <summary>Splits "thrust.hit" into ("thrust", "hit"); a key without a known event is a bare label.</summary>
         public static (string Owner, string Event) Split(string key)
@@ -193,6 +193,8 @@ namespace cameraTools.Staging
         /// instead of walking into it. The player stays in fly mode after the walk.
         /// </summary>
         public float? Fly;
+        /// <summary>A player walk that ends in a running jump at its last point, without stopping; fires jumped and landed.</summary>
+        public bool Jump;
 
         public StageTarget? Toward;
         public StageTarget? At;
@@ -245,6 +247,7 @@ namespace cameraTools.Staging
                 To = StageTarget.Parse(json["to"]),
                 Stop = json.Value<float?>("stop"),
                 Fly = json.Value<float?>("fly"),
+                Jump = json.Value<bool?>("jump") ?? false,
                 Toward = StageTarget.Parse(json["toward"]),
                 At = StageTarget.Parse(json["at"]),
                 Facing = json.Value<float?>("facing"),
@@ -288,6 +291,10 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"{action.Name}: then is hold or release");
             if (action.Do == "face" && action.Toward == null && action.Facing == null)
                 throw new ArgumentException($"{action.Name}: face needs 'toward' or 'facing'");
+            if (action.Jump && action.Do != "walk")
+                throw new ArgumentException($"{action.Name}: jump=true belongs on a walk: the walk ends in a running jump at its last point");
+            if (action.Jump && action.Fly != null)
+                throw new ArgumentException($"{action.Name}: a flying walk cannot jump");
             if (action.Do == "place" && action.At == null)
                 throw new ArgumentException($"{action.Name}: place needs 'at'");
             if (action.Do == "health" && (action.Value is not float value || value < 1f))

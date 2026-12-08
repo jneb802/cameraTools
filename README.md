@@ -292,7 +292,7 @@ ct_rig status | stop
 | `push` | toward the subject | `from` (6) to `to` (2.5) metres, at `angle` (0) and `height` (1.6) |
 | `pull` | away from the subject | `from` (2.5) to `to` (6) metres, at `angle` (0) and `height` (1.6) |
 | `crane` | up or down | `from` (0.6) to `to` (5) metres high, at `distance` (5) and `angle` (0) |
-| `fpv` | a drone path through points, banking into turns (at most 20 degrees) | `points` (at least two, [right, up, forward] from where the subject stands when the rig starts, or world points with `frame: world`), `look` (`target`, or `path` to look along the flight) |
+| `fpv` | a drone path through points, banking into turns (at most 20 degrees) | `points` (at least two, [right, up, forward] from where the subject stands when the rig starts, or world points with `frame: world`), `look` (`target`, or `path` to look along the flight), `weave` (the pilot's yaw swing, 0 to 60 degrees each side of the look direction, with a small bank into each swing; default 0), `weaves` (full left-right swings over the rig, default 2) |
 | `trail` | a walking-tour camera behind and above the subject, like a game's third-person camera: it swings round behind the subject's facing over `lag` seconds (so it comes round to show what a walker stops to look at, and swings round at a dead end), aims `look_ahead` metres in front of the subject's face, and moves in at once when a wall, ceiling or door frame comes between the subject's head and the camera, then eases back out at 1.2 m/s. A shot steps it every 0.05 s from the rig's start, so one recording always gives the same camera | `distance` (3.2), `height` (2.1 above the feet), `look_height` (0.85), `lag` (0.8), `look_ahead` (2) |
 
 Every rig also takes `target` (an actor: `user:id`, a `ct_stage` actor id such as `hero`, `player` live; or a point), `at` (start time), `seconds` (until the next rig or the end of the shot when left out), `look_height` (0.6 of the body height), `fov` and `ease` (`linear`, `ease`, `in`, `out`). Bearings (`angle`) are degrees clockwise from the subject's facing when the rig starts: 0 in front, 90 on its right, 180 behind, 270 on its left.
@@ -548,6 +548,7 @@ Actions (`ct_stage do <id|player> <action> [key=value ...]`); with `after=<trigg
 | `in_range` | the actor comes within its weapon reach of its opponent |
 | `recovered` | an attack or stagger of the actor ends |
 | `died` | the actor dies |
+| `jumped`, `landed` | a walk with `jump: true` leaves the ground, and lands again |
 | `done` | the labelled action finishes |
 
 Each event goes to `ct_stage log`, to the take's highlights and to the replay's `events.json` (type `stage`).
@@ -555,7 +556,7 @@ Each event goes to `ct_stage log`, to the take's highlights and to the replay's 
 | Action | Does | Keys |
 |---|---|---|
 | `hold` | stand still, facing `toward` or `facing` | `toward`, `facing` |
-| `walk` | walk the points in order, then hold (or release) | `points` (`x,z;x,y,z`), `path` (a path marker: its waypoints and their holds), `to` (an actor, marker or point to finish at, followed while it moves), `stop` (metres short of `to`: 1.5 for an actor, else 0), `pace` (`walk`, `run`, `sprint`), `toward` (face at the end), `then` (`hold`, `release`), `fly` (player only: metres above the ground at the last point; the player turns on debug fly, rises to that height, then flies straight over anything in the way at about 7 m/s and stays in fly mode; a scene with a fly walk records with fly allowed) |
+| `walk` | walk the points in order, then hold (or release) | `points` (`x,z;x,y,z`), `path` (a path marker: its waypoints and their holds), `to` (an actor, marker or point to finish at, followed while it moves), `stop` (metres short of `to`: 1.5 for an actor, else 0), `pace` (`walk`, `run`, `sprint`), `toward` (face at the end), `then` (`hold`, `release`), `fly` (player only: metres above the ground at the last point; the player turns on debug fly, rises to that height, then flies straight over anything in the way at about 7 m/s and stays in fly mode; a scene with a fly walk records with fly allowed), `jump` (player only, `true`: the walk ends in a running jump at its last point without stopping, and the player keeps its stride through the air until it lands; off a ledge this is a jump into a fall. Fires `jumped` at take-off and `landed`) |
 | `face` | turn to `toward` or `facing` | `toward`, `facing` |
 | `attack` | creature: the named attacks in order, each after the previous ends plus `gap`; player: `count` swings, each pressed `gap` after the previous one starts and held until the game starts it, so a combo chains | `attacks` (names from `ct_stage attacks`), `count`, `gap` (0.3), `hold` (seconds to hold the button, for charged attacks), `secondary`, `toward` |
 | `press` | `attack`, but first walks into weapon reach of the target (default: the opponent) | as `attack` |
@@ -573,6 +574,8 @@ Each event goes to `ct_stage log`, to the take's highlights and to the replay's 
 | `health` | set the actor's health (raising its maximum if needed), for example to bring on a boss phase or set up a one-hit kill | `value` |
 
 The move table (`tools/move_table.py`, generated from the Valheim Unity rip into `Data/moves/` and embedded in the DLL) gives each character's attack lengths, hit frames and reach: `uv run tools/move_table.py --print Charred_Melee`. Run it again after a game update changes the animations.
+
+A staged player's projectile attack (a spear throw, a bow shot, a staff bolt) with `toward` flies to that target: the aim leads a moving target, lifts for the projectile's gravity, and has no random spread. The game aims a player's projectile along the camera's look and adds a spread, so from a running jump a throw at a flying creature missed by metres; with this aim it hits every take. `ct_stage log` shows `aimed at <target> <distance> m away, flight <s> s, lift <m> m`.
 
 Points are `[x, z]` (snapped to the ground) or `[x, y, z]`; `facing` is degrees clockwise from north (+z). Targets (`toward`, `to`, `target`) are an actor id, `player`, a marker label or a point.
 

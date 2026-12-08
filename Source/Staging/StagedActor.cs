@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace cameraTools.Staging
 {
-    internal enum StageMode { Free, Hold, Track, Sleep, Walk, Face, Attack, Block, Parry, Dodge, Footwork }
+    internal enum StageMode { Free, Hold, Track, Sleep, Walk, Face, Attack, Block, Parry, Dodge, Footwork, Jump }
 
     /// <summary>
     /// Drives one staged creature or the player. A creature's own AI is replaced while it is staged
@@ -89,6 +89,10 @@ namespace cameraTools.Staging
         // Footwork and dodge: where the feet go; circle: the angle travelled so far.
         private Vector3 _target;
         private Vector3 _direction;
+        /// <summary>jump: when the feet left the ground.</summary>
+        private float _takeoff;
+        /// <summary>jump: the longest wait for the landing, so a fall off a high ledge still ends.</summary>
+        private const float JumpTimeout = 15f;
         private float _travelled;
         private bool _seen;
         // Parry: when to raise the shield, and when the hit is due.
@@ -288,6 +292,7 @@ namespace cameraTools.Staging
                         int opened = StageRoute.Load(action.Route).OpenRouteDoors();
                         if (opened > 0) StageRunner.Instance?.Log(this, $"opened {opened} doors on route {action.Route}");
                     }
+                    if (action.Jump && !IsPlayer) throw new InvalidOperationException("Only the player jumps (jump=true)");
                     Mode = StageMode.Walk;
                     if (action.Fly is float fly)
                     {
@@ -350,7 +355,7 @@ namespace cameraTools.Staging
             TakeControls();
         }
 
-        public bool Busy => Mode is StageMode.Walk or StageMode.Face or StageMode.Attack or StageMode.Block or StageMode.Parry or StageMode.Dodge or StageMode.Footwork;
+        public bool Busy => Mode is StageMode.Walk or StageMode.Face or StageMode.Attack or StageMode.Block or StageMode.Parry or StageMode.Dodge or StageMode.Footwork or StageMode.Jump;
 
         /// <summary>The actor a move answers: the action's 'against', else the actor's opponent; null when neither is alive.</summary>
         private string? Against(StageAction action)
@@ -610,7 +615,7 @@ namespace cameraTools.Staging
             KeepZdoStrings();
             if (!IsPlayer || Mode == StageMode.Free || Character is not Player player || player != Player.m_localPlayer) return;
             Vector3 move = Vector3.zero;
-            bool attack = false, attackHold = false, secondary = false, secondaryHold = false, block = false, run = false, dodge = false;
+            bool attack = false, attackHold = false, secondary = false, secondaryHold = false, block = false, run = false, dodge = false, jump = false;
             switch (Mode)
             {
                 case StageMode.Hold:
@@ -755,6 +760,32 @@ namespace cameraTools.Staging
                     if (Time.time > _deadline) Finish(_seen ? "dodged" : "dodge did not start", null);
                     break;
                 }
+                case StageMode.Jump:
+                {
+                    // A walk with jump=true ends in a running jump: press jump until the feet leave the ground, then keep
+                    // the stride going through the air until the player lands (off a ledge, that can be a long fall).
+                    player.SetLookDir(_direction);
+                    move = Vector3.forward;
+                    run = Action!.Pace == "sprint";
+                    if (!_seen)
+                    {
+                        if (!player.IsOnGround())
+                        {
+                            _seen = true;
+                            _takeoff = Time.time;
+                            Event("jumped", $"at {Position.x:F1},{Position.y:F1},{Position.z:F1}");
+                        }
+                        else jump = true;
+                    }
+                    else if (player.IsOnGround() && Time.time - _takeoff > 0.2f)
+                    {
+                        Event("landed", $"at {Position.x:F1},{Position.y:F1},{Position.z:F1} after {Time.time - _takeoff:F2} s in the air");
+                        Finish("landed", _direction);
+                        break;
+                    }
+                    if (Time.time > _deadline) Finish(_seen ? "still in the air" : "jump did not start", _direction);
+                    break;
+                }
                 case StageMode.Footwork:
                 {
                     StageAction action = Action!;
@@ -772,7 +803,7 @@ namespace cameraTools.Staging
                     break;
                 }
             }
-            player.SetControls(move, attack, attackHold, secondary, secondaryHold, block, block, false, false, run, false, dodge);
+            player.SetControls(move, attack, attackHold, secondary, secondaryHold, block, block, jump, false, run, false, dodge);
         }
 
         /// <summary>
@@ -915,6 +946,16 @@ namespace cameraTools.Staging
             {
                 Vector3 last = PointAt(action.Points.Count - 1);
                 Vector3 previous = action.Points.Count > 1 ? PointAt(action.Points.Count - 2) : Position;
+                if (action.Jump)
+                {
+                    // Jump at the last point without stopping, along the last leg.
+                    Mode = StageMode.Jump;
+                    _direction = Flat(last - previous) ?? Flat(Character.transform.forward) ?? Vector3.forward;
+                    _seen = false;
+                    _deadline = Time.time + JumpTimeout;
+                    StageRunner.Instance?.Log(this, "jump pressed at the end of the walk");
+                    return;
+                }
                 Vector3 endLook = action.Toward != null ? action.Toward.Ground() - Position
                     : action.To != null ? action.To.Ground() - Position
                     : action.Facing is float facing ? Compass(facing)
