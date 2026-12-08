@@ -350,6 +350,7 @@ A shot file is a camera move timed in replay seconds. While it plays it owns the
 | `shake`, `shakeOnEvents` | rotation shake in degrees, at fixed times or on every `death`, `hit`, `damage` or `attack` event (optionally of one `actor`, `minTaken` for hits). The same every run |
 | `keepInFrame` | actors the check requires on screen |
 | `hide` | `drops` hides dropped items and their loot beams while the shot runs. Any other entry is a prefab name prefix: every object whose name starts with it is not drawn while the shot runs, including objects spawned during the shot (for example `"SmokeBall"` for fire smoke). An entry also hides a child object (at any depth) with exactly that name and leaves its parent drawn: `"AreaMarker"` hides the dashed range circles of crafting stations |
+| `cut` | section planes `{point: [x, y, z], normal: [x, y, z]}`: every building piece part (renderer or light) whose bounds centre is on the `normal` side of any plane is not drawn, so the inside of a build shows. A vertical plane cuts the build in half; `normal` `[0, 1, 0]` at a height removes everything above it |
 | `props` | prefab models shown on an actor's bone during replay time windows, for example a nocked arrow on a bow that shows none. See [Props](#props) |
 | `dof` | drives the game's depth of field: `focus` is `lookAt` or a distance in meters |
 | `framing` | what the shot is meant to show; the check measures against it (see [Framing](#framing)) |
@@ -554,7 +555,7 @@ Each event goes to `ct_stage log`, to the take's highlights and to the replay's 
 | Action | Does | Keys |
 |---|---|---|
 | `hold` | stand still, facing `toward` or `facing` | `toward`, `facing` |
-| `walk` | walk the points in order, then hold (or release) | `points` (`x,z;x,y,z`), `path` (a path marker: its waypoints and their holds), `to` (an actor, marker or point to finish at, followed while it moves), `stop` (metres short of `to`: 1.5 for an actor, else 0), `pace` (`walk`, `run`, `sprint`), `toward` (face at the end), `then` (`hold`, `release`) |
+| `walk` | walk the points in order, then hold (or release) | `points` (`x,z;x,y,z`), `path` (a path marker: its waypoints and their holds), `to` (an actor, marker or point to finish at, followed while it moves), `stop` (metres short of `to`: 1.5 for an actor, else 0), `pace` (`walk`, `run`, `sprint`), `toward` (face at the end), `then` (`hold`, `release`), `fly` (player only: metres above the ground at the last point; the player turns on debug fly, rises to that height, then flies straight over anything in the way at about 7 m/s and stays in fly mode; a scene with a fly walk records with fly allowed) |
 | `face` | turn to `toward` or `facing` | `toward`, `facing` |
 | `attack` | creature: the named attacks in order, each after the previous ends plus `gap`; player: `count` swings, each pressed `gap` after the previous one starts and held until the game starts it, so a combo chains | `attacks` (names from `ct_stage attacks`), `count`, `gap` (0.3), `hold` (seconds to hold the button, for charged attacks), `secondary`, `toward` |
 | `press` | `attack`, but first walks into weapon reach of the target (default: the opponent) | as `attack` |

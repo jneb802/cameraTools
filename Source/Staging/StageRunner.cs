@@ -126,7 +126,7 @@ namespace cameraTools.Staging
             }
             else if (name.Length > 0)
             {
-                if (!ReplayRecorder.Instance.StartRecording(name, rate ?? scene.Record?.Rate))
+                if (!ReplayRecorder.Instance.StartRecording(name, rate ?? scene.Record?.Rate, scene.Actions.Any(a => a.Fly != null), out _))
                     throw new InvalidOperationException("The recording did not start (see the BepInEx log)");
                 _recording = name;
                 _recordStart = Time.time;
@@ -259,7 +259,7 @@ namespace cameraTools.Staging
         {
             if (_recordAfter.Length > 0 && string.Equals(label, _recordAfter, StringComparison.OrdinalIgnoreCase) && _running)
             {
-                if (ReplayRecorder.IsRecording || !ReplayRecorder.Instance.StartRecording(_recordName, _recordRate))
+                if (ReplayRecorder.IsRecording || !ReplayRecorder.Instance.StartRecording(_recordName, _recordRate, _scene?.Actions.Any(a => a.Fly != null) ?? false, out _))
                     Log(null, $"recording {_recordName} did not start (another recording is running, or see the BepInEx log)");
                 else
                 {

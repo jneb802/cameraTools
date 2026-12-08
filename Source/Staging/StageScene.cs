@@ -187,6 +187,12 @@ namespace cameraTools.Staging
         public StageTarget? To;
         /// <summary>How far short of 'to' the walk stops: 1.5 m for an actor, 0 otherwise.</summary>
         public float? Stop;
+        /// <summary>
+        /// A player walk in debug fly mode at this height in metres above the ground of the walk's last point: the
+        /// player rises (or sinks) to the height first, then flies straight to the point, so it passes over a build
+        /// instead of walking into it. The player stays in fly mode after the walk.
+        /// </summary>
+        public float? Fly;
 
         public StageTarget? Toward;
         public StageTarget? At;
@@ -238,6 +244,7 @@ namespace cameraTools.Staging
                 Then = (StageActorSpec.Text(json, "then") ?? "hold").ToLowerInvariant(),
                 To = StageTarget.Parse(json["to"]),
                 Stop = json.Value<float?>("stop"),
+                Fly = json.Value<float?>("fly"),
                 Toward = StageTarget.Parse(json["toward"]),
                 At = StageTarget.Parse(json["at"]),
                 Facing = json.Value<float?>("facing"),

@@ -38,6 +38,22 @@ namespace cameraTools.Staging
         public Character Character = null!;
         public BaseAI? AI;
         public bool IsPlayer;
+        /// <summary>The world height a flying walk ends at, or null on the ground.</summary>
+        public float? FlyHeight;
+        /// <summary>The world height StageFlyPatch holds now: the higher of the start and end heights while the
+        /// player travels, so it never sinks into a build on the way, and the end height above the point.</summary>
+        public float? FlyHold;
+        private float _flyCruise;
+        /// <summary>How far below its height a flying walk may start to move sideways.</summary>
+        private const float FlyClimb = 0.8f;
+        /// <summary>Flying walk speed in m/s, about a running player's.</summary>
+        private const float FlySpeed = 7f;
+        /// <summary>How near the point, in metres across the ground, a flying walk starts to sink to its end height.</summary>
+        private const float FlyLand = 1.5f;
+        /// <summary>Metres a flying walk keeps above the highest surface under its path while it travels.</summary>
+        private const float FlyClear = 0.6f;
+        private const float PathStep = 0.25f;
+        private const float PathRadius = 0.5f;
         public StageMode Mode = StageMode.Hold;
         public StageAction? Action;
         public bool Spawned;
@@ -273,6 +289,17 @@ namespace cameraTools.Staging
                         if (opened > 0) StageRunner.Instance?.Log(this, $"opened {opened} doors on route {action.Route}");
                     }
                     Mode = StageMode.Walk;
+                    if (action.Fly is float fly)
+                    {
+                        if (!IsPlayer || Character is not Player flyer) throw new InvalidOperationException("Only the player flies (fly=<height>)");
+                        if (!flyer.IsDebugFlying()) flyer.ToggleDebugFly();
+                        FlyHeight = (action.To != null ? action.To.Ground().y : Position.y) + fly;
+                        float top = action.To != null ? PathTop(Position, action.To.Ground()) : float.MinValue;
+                        _flyCruise = Mathf.Max(FlyHeight.Value, Position.y, top + FlyClear);
+                        StageRunner.Instance?.Log(this, $"fly: path top {top:F2}, cruise {_flyCruise:F2}, end {FlyHeight.Value:F2}");
+                        FlyHold = _flyCruise;
+                    }
+                    else FlyHeight = FlyHold = null;
                     StartLeg();
                     break;
                 case "face":
@@ -629,6 +656,10 @@ namespace cameraTools.Staging
                     Vector3 point = PointAt(_index);
                     Vector3 to = point - Position;
                     to.y = 0f;
+                    // A flying walk climbs to its cruise height before it moves and sinks to its end height only above
+                    // the point, so it never crosses the build lower down.
+                    if (FlyHeight != null) FlyHold = to.magnitude > FlyLand ? _flyCruise : FlyHeight;
+                    if (FlyHold is float hold && Position.y < hold - FlyClimb && Time.time <= _deadline) break;
                     if (to.magnitude < (_index == action.ToIndex ? ToArrive : WalkArrive))
                     {
                         NextLeg();
@@ -644,6 +675,12 @@ namespace cameraTools.Staging
                     player.SetWalk(action.Pace == "walk");
                     move = Vector3.forward;
                     run = action.Pace == "sprint";
+                    // Debug fly moves at m_debugFlySpeed (20 m/s) times the move length: fly at a run, slowing near the point.
+                    if (FlyHeight != null)
+                    {
+                        move *= Mathf.Clamp01(Mathf.Min(FlySpeed, to.magnitude * 2f) / Character.m_debugFlySpeed);
+                        run = false;
+                    }
                     break;
                 }
                 case StageMode.Attack:
@@ -833,6 +870,28 @@ namespace cameraTools.Staging
             Vector3 from = goal - Position;
             from.y = 0f;
             return from.magnitude <= stop ? Position : goal - from.normalized * stop;
+        }
+
+        // Building pieces only: trees and rocks near the path would lift the player far out of frame, and a flying
+        // player passes their thin trunks. Set on first use: Unity refuses LayerMask.GetMask in a constructor.
+        private static int _flyMask;
+        private static int FlyMask => _flyMask != 0 ? _flyMask : _flyMask = LayerMask.GetMask("piece", "vehicle");
+
+        /// <summary>
+        /// The highest building piece under the straight line from one point to another: a sphere as wide as the player
+        /// dropped every PathStep metres, so a thin wall across the path is found.
+        /// </summary>
+        private static float PathTop(Vector3 from, Vector3 to)
+        {
+            float top = float.MinValue;
+            int samples = Mathf.Max(2, Mathf.CeilToInt(Utils.DistanceXZ(from, to) / PathStep));
+            for (int i = 0; i <= samples; i++)
+            {
+                Vector3 at = Vector3.Lerp(from, to, i / (float)samples);
+                at.y = Mathf.Max(from.y, to.y) + 60f;
+                if (Physics.SphereCast(at, PathRadius, Vector3.down, out RaycastHit hit, 120f, FlyMask)) top = Mathf.Max(top, hit.point.y);
+            }
+            return top;
         }
 
         /// <summary>What the walker looks at while it holds at the point it just reached, if the route gives one.</summary>
