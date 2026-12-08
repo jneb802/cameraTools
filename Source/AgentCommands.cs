@@ -28,6 +28,7 @@ namespace cameraTools
             "ct_place <cameraX cameraY cameraZ> <lookX lookY lookZ> - place the camera and aim it.",
             "ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status - live camera move around target=player|<stage actor>|x,y,z. Keys: seconds angle distance height turn from to offset=x,y,z frame=actor|world points=x,y,z;x,y,z look=target|path weave weaves look_height fov ease. run reads BepInEx/config/cameraTools/rigs/<file>.json, a list of rigs with 'at' seconds.",
             "ct_screenshot [filename] - PNG into BepInEx/config/cameraTools/screenshots.",
+            "ct_piece_render <prefab> [views=iso,front,top] [size=1024] [yaw=-32] [pitch=24] [light=-15] [lift=200] - render one build piece alone with the game's shaders and sun to transparent PNGs in BepInEx/config/cameraTools/pieces. light turns the sun around the piece from behind the iso camera.",
             "ct_settings list | get <Section.Key> | set <Section.Key> <value> - cameraTools config; set saves the file.",
             "ct_replay record or record: " + ReplayCommands.RecordUsage + ". Add --allowfly to permit a player in debug fly mode. record stop - save it (ACCEPTED; poll record status until state=idle).",
             "record status - state=idle|recording|saving with name, seconds and memory estimate. flyDuringTake=true means the player flew during the take.",
