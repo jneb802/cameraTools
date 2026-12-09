@@ -508,46 +508,96 @@ namespace cameraTools.Replay.Shots
             rigs = rigs.OrderBy(r => r.At).ToList();
             float shotEnd = evaluator.CameraClock(shot.end, 0f);
             List<CameraKey> keys = new();
-            Vector3? lastEnd = null;
+            RigRun? previous = null;
             for (int index = 0; index < rigs.Count; index++)
             {
                 RigSpec rig = rigs[index];
-                float end = rig.Seconds is float seconds ? rig.At + seconds : index + 1 < rigs.Count ? rigs[index + 1].At : shotEnd;
+                RigSpec? next = index + 1 < rigs.Count ? rigs[index + 1] : null;
+                float end = rig.Seconds is float seconds ? rig.At + seconds : next != null ? next.At : shotEnd;
                 if (end <= rig.At) throw new ArgumentException($"Rig {rig.Kind} at {rig.At} ends at {end}, before it starts");
-                if (index + 1 < rigs.Count && end > rigs[index + 1].At + 0.001f) throw new ArgumentException($"Rig {rig.Kind} at {rig.At} runs to {end}, past the next rig at {rigs[index + 1].At}");
-                (float startTime, float startFrozen) = evaluator.FromClock(rig.At);
-                (Vector3 startPosition, float startYaw, float height) = Subject(evaluator, rig, startTime);
-                int count = Mathf.Max(1, Mathf.CeilToInt((end - rig.At) / Step - 0.001f));
-                TrailFollower? trail = rig.Kind == "trail" ? new TrailFollower(rig) : null;
-                float trailClock = rig.At;
+                // A rig may run on through the next rig's blend, so the camera keeps moving while the next rig takes over.
+                if (next != null && end > next.At + next.Blend + 0.001f)
+                    throw new ArgumentException(next.Blend > 0f
+                        ? $"Rig {rig.Kind} at {rig.At} runs to {end}, past the end of the next rig's blend at {next.At + next.Blend}"
+                        : $"Rig {rig.Kind} at {rig.At} runs to {end}, past the next rig at {next.At}");
+                if (rig.Blend > 0f && previous == null) throw new ArgumentException($"Rig {rig.Kind} at {rig.At} blends, but no rig comes before it");
+                if (rig.Blend > end - rig.At + 0.001f) throw new ArgumentException($"Rig {rig.Kind} at {rig.At} blends for {rig.Blend} s but runs only {end - rig.At} s");
+                RigRun run = new(evaluator, rig, end);
+                if (previous != null && rig.Blend <= 0f && !rig.Cut)
+                {
+                    float jump = Vector3.Distance(previous.Sample(previous.End).Position, run.Sample(rig.At).Position);
+                    if (jump > MaxJoin) throw new ArgumentException($"The camera jumps {jump:F2} m where rig {rig.Kind} starts at {rig.At}; start it where the last rig ended, set blend=<seconds> or set cut=true");
+                }
+                // The next rig's first key replaces this rig's last one, so two keys never share a clock time.
+                float keyEnd = next != null ? Mathf.Min(end, next.At) : end;
+                bool handover = next != null && Mathf.Abs(next.At - keyEnd) < 0.001f;
+                int count = Mathf.Max(1, Mathf.CeilToInt((keyEnd - rig.At) / Step - 0.001f));
                 for (int i = 0; i <= count; i++)
                 {
-                    float clock = i == count ? end : rig.At + i * Step;
-                    // The next rig's first key replaces this rig's last one, so two keys never share a clock time.
-                    if (i == count && index + 1 < rigs.Count && Mathf.Abs(rigs[index + 1].At - end) < 0.001f) continue;
+                    if (i == count && handover) continue;
+                    float clock = i == count ? keyEnd : rig.At + i * Step;
                     (float time, float frozen) = evaluator.FromClock(clock);
-                    (Vector3 subject, float yawNow, _) = Subject(evaluator, rig, time);
-                    (Vector3 position, Vector3 look, float roll) = trail != null
-                        ? StepTrail(evaluator, rig, trail, ref trailClock, clock, height)
-                        : rig.Pose((clock - rig.At) / (end - rig.At), subject, height, startPosition, startYaw, yawNow);
-                    if (i == 0 && lastEnd is Vector3 previous && !rig.Cut && Vector3.Distance(previous, position) > MaxJoin)
-                        throw new ArgumentException($"The camera jumps {Vector3.Distance(previous, position):F2} m where rig {rig.Kind} starts at {rig.At}; start it where the last rig ended or set cut=true");
-                    keys.Add(Key(rig, time, frozen, evaluator, position, subject, look, roll));
-                    if (i == count || (i == count - 1 && index + 1 < rigs.Count && Mathf.Abs(rigs[index + 1].At - end) < 0.001f))
+                    (Vector3 Position, Vector3 Look, float Roll) pose = run.Sample(clock);
+                    if (previous != null && clock < rig.At + rig.Blend)
                     {
-                        (float endTime, _) = evaluator.FromClock(end);
-                        (Vector3 endSubject, float endYaw, _) = Subject(evaluator, rig, endTime);
-                        lastEnd = trail != null ? StepTrail(evaluator, rig, trail, ref trailClock, end, height).Position
-                            : rig.Pose(1f, endSubject, height, startPosition, startYaw, endYaw).Position;
+                        float w = (clock - rig.At) / rig.Blend;
+                        pose = RigSpec.Mix(previous.Sample(clock), pose, w);
+                        float? fov = previous.Rig.Fov is float a && rig.Fov is float b ? Mathf.Lerp(a, b, w) : rig.Fov ?? previous.Rig.Fov;
+                        keys.Add(WorldKey(time, frozen, evaluator, pose, fov));
                     }
+                    else keys.Add(Key(rig, time, frozen, evaluator, pose.Position, run.SubjectAt(time), pose.Look, pose.Roll));
                 }
+                previous = run;
             }
             return keys;
         }
 
+        /// <summary>
+        /// One rig over its run: the camera at any clock time from its start to its end, held at the end after that. Clock times
+        /// must not go back, because a trail rig keeps state from step to step.
+        /// </summary>
+        private sealed class RigRun
+        {
+            private readonly ShotEvaluator _evaluator;
+            private readonly Vector3 _startPosition;
+            private readonly float _startYaw, _height;
+            private readonly TrailFollower? _trail;
+            private float _trailClock;
+            private (Vector3 Position, Vector3 Look, float Roll) _last;
+            public readonly RigSpec Rig;
+            public readonly float End;
+
+            public RigRun(ShotEvaluator evaluator, RigSpec rig, float end)
+            {
+                _evaluator = evaluator;
+                Rig = rig;
+                End = end;
+                (float startTime, _) = evaluator.FromClock(rig.At);
+                (_startPosition, _startYaw, _height) = Subject(evaluator, rig, startTime);
+                _trail = rig.Kind == "trail" ? new TrailFollower(rig) : null;
+                _trailClock = rig.At;
+            }
+
+            public Vector3 SubjectAt(float time) => Subject(_evaluator, Rig, time).Position;
+
+            public (Vector3 Position, Vector3 Look, float Roll) Sample(float clock)
+            {
+                clock = Mathf.Min(clock, End);
+                if (_trail != null)
+                {
+                    if (clock < _trailClock - 1e-4f) return _last;
+                    (Vector3 position, Vector3 look) = StepTrail(_evaluator, Rig, _trail, ref _trailClock, clock, _height);
+                    return _last = (position, look, 0f);
+                }
+                (float time, _) = _evaluator.FromClock(clock);
+                (Vector3 subject, float yawNow, _) = Subject(_evaluator, Rig, time);
+                return _last = Rig.Pose((clock - Rig.At) / (End - Rig.At), subject, _height, _startPosition, _startYaw, yawNow);
+            }
+        }
+
         /// <summary>Steps a trail rig in <see cref="TrailStep"/> second steps up to <paramref name="clock"/>, so its swing and its
         /// wall pull-in come out the same whatever the key spacing.</summary>
-        private static (Vector3 Position, Vector3 Look, float Roll) StepTrail(ShotEvaluator evaluator, RigSpec rig, TrailFollower trail, ref float trailClock, float clock, float height)
+        private static (Vector3 Position, Vector3 Look) StepTrail(ShotEvaluator evaluator, RigSpec rig, TrailFollower trail, ref float trailClock, float clock, float height)
         {
             (Vector3 Position, Vector3 Look) pose = default;
             bool first = trailClock <= rig.At + 1e-4f && clock <= rig.At + 1e-4f;
@@ -560,7 +610,7 @@ namespace cameraTools.Replay.Shots
                 trailClock = next;
                 first = false;
             } while (trailClock < clock - 1e-4f);
-            return (pose.Position, pose.Look, 0f);
+            return pose;
         }
 
         internal const float TrailStep = 0.05f;
@@ -585,6 +635,18 @@ namespace cameraTools.Replay.Shots
             };
             return key;
         }
+
+        /// <summary>A key during a blend: both rigs move, so the key holds the mixed camera as world points.</summary>
+        private static CameraKey WorldKey(float time, float frozen, ShotEvaluator evaluator, (Vector3 Position, Vector3 Look, float Roll) pose, float? fov) => new()
+        {
+            t = time,
+            freeze = evaluator.FreezeAt(time) != null ? frozen : null,
+            position = new JArray(pose.Position.x, pose.Position.y, pose.Position.z),
+            lookAt = new JArray(pose.Look.x, pose.Look.y, pose.Look.z),
+            fov = fov,
+            roll = Mathf.Abs(pose.Roll) > 0.01f ? pose.Roll : null,
+            ease = "linear"
+        };
 
         private static (Vector3 Position, float Yaw, float Height) Subject(ShotEvaluator evaluator, RigSpec rig, float time)
         {
