@@ -25,6 +25,11 @@ namespace cameraTools
         private Vector3 _rigStartPosition;
         private float _rigStartYaw;
 
+        // ct_rig trace: one row per rendered frame with the subject and the final camera, to measure shake.
+        private StreamWriter? _trace;
+        private float _traceEnd;
+        private int _fixedSteps;
+
         public enum MoveEase
         {
             Linear,
@@ -49,9 +54,51 @@ namespace cameraTools
             }
         }
 
+        private void FixedUpdate() => _fixedSteps++;
+
         private void LateUpdate()
         {
             if (_rigs.Count > 0) UpdateRig();
+        }
+
+        /// <summary>Writes a row per frame for <paramref name="seconds"/> to a TSV file and returns its path.</summary>
+        internal static string StartTrace(float seconds)
+        {
+            if (_instance == null) throw new InvalidOperationException("CreativeZoneCameraController is not ready.");
+            if (_instance._trace != null) throw new InvalidOperationException("A trace is already running");
+            string directory = Path.Combine(Paths.ConfigPath, "cameraTools", "traces");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, $"rig-{DateTime.UtcNow:yyyyMMdd-HHmmss}.tsv");
+            _instance._trace = new StreamWriter(path);
+            _instance._trace.WriteLine("frame\ttime\tdt\tfixed_steps\tinterpolation\tfeet_x\tfeet_y\tfeet_z\tbody_y\tcenter_y\theight_transform\theight_body\tcam_x\tcam_y\tcam_z\tcam_pitch\tcam_yaw");
+            _instance._traceEnd = Time.time + seconds;
+            _instance._fixedSteps = 0;
+            _instance.StartCoroutine(_instance.TraceFrames());
+            return path;
+        }
+
+        private System.Collections.IEnumerator TraceFrames()
+        {
+            WaitForEndOfFrame end = new();
+            while (_trace != null && Time.time < _traceEnd)
+            {
+                yield return end;
+                Character? character = (_rigs.Count > 0 ? Staging.StageRunner.FindActorCharacter(_rigs[Mathf.Max(0, _rigIndex)].Target) : null) ?? Player.m_localPlayer;
+                Transform? camera = GameCamera.instance != null ? GameCamera.instance.transform : null;
+                if (character == null || camera == null) continue;
+                Vector3 feet = character.transform.position;
+                float body = character.m_body != null ? character.m_body.position.y : float.NaN;
+                float center = character.GetCenterPoint().y;
+                Vector3 cam = camera.position;
+                string F(float value) => value.ToString("F5", Invariant);
+                _trace.WriteLine(string.Join("\t", Time.frameCount.ToString(Invariant), F(Time.time), F(Time.deltaTime), _fixedSteps.ToString(Invariant),
+                    character.m_body != null ? character.m_body.interpolation.ToString() : "none", F(feet.x), F(feet.y), F(feet.z), F(body), F(center),
+                    F(2f * (center - feet.y)), F(2f * (center - body)), F(cam.x), F(cam.y), F(cam.z),
+                    F(NormalizeSignedAngle(camera.eulerAngles.x)), F(camera.eulerAngles.y)));
+                _fixedSteps = 0;
+            }
+            _trace?.Dispose();
+            _trace = null;
         }
 
         private void UpdateRig()
@@ -89,7 +136,19 @@ namespace cameraTools
             Character character = Staging.StageRunner.FindActorCharacter(rig.Target)
                                   ?? throw new InvalidOperationException($"No live actor '{rig.Target}'; use player or a ct_stage actor id");
             Vector3 feet = character.transform.position;
-            return (feet, character.transform.eulerAngles.y, Mathf.Max(0.5f, 2f * (character.GetCenterPoint().y - feet.y)));
+            return (feet, character.transform.eulerAngles.y, BodyHeight(character));
+        }
+
+        /// <summary>
+        /// The character's height, from two values of the same physics step: the collider centre and the body position.
+        /// The transform is interpolated between physics steps for each rendered frame and the collider is not, so a height
+        /// from the collider centre and the transform rises and falls each frame while the character moves up or down.
+        /// The look point then moves against the camera and the picture shakes up and down.
+        /// </summary>
+        internal static float BodyHeight(Character character)
+        {
+            float feet = character.m_body != null ? character.m_body.position.y : character.transform.position.y;
+            return Mathf.Max(0.5f, 2f * (character.GetCenterPoint().y - feet));
         }
 
         /// <summary>Starts rigs on the live camera; their "at" times count from now.</summary>
@@ -482,11 +541,17 @@ namespace cameraTools
                 }
             });
 
-            _ = new Terminal.ConsoleCommand("ct_rig", "Live camera moves: ct_rig <" + string.Join("|", RigSpec.Kinds) + "> [key=value ...] | run <file> | stop | status", args =>
+            _ = new Terminal.ConsoleCommand("ct_rig", "Live camera moves: ct_rig <" + string.Join("|", RigSpec.Kinds) + "> [key=value ...] | run <file> | stop | status | trace <seconds>", args =>
             {
                 try
                 {
                     string mode = args.Length >= 2 ? args[1].ToLowerInvariant() : "status";
+                    if (mode == "trace")
+                    {
+                        string path = StartTrace(CommandText.Number(CommandText.Arg(args, 2, "ct_rig trace <seconds>"), 0.1f, 600f, "seconds"));
+                        args.Context.AddString($"ACCEPTED: trace={path}");
+                        return;
+                    }
                     if (mode == "stop") StopRig();
                     else if (mode == "run")
                     {
