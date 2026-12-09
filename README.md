@@ -318,10 +318,10 @@ A base tour hands a free flight over to a walking player at a door and back (odi
 
 ```json
 "rigs": [
-  {"at": 0.5, "rig": "fpv", "frame": "world", "target": "player", "ease": "linear", "seconds": 14.5,
-   "points": [[3845, 54, -3050], [3872, 48, -3052], [3900, 42, -3056]]},
-  {"at": 12.0, "rig": "trail", "target": "player", "blend": 3.0},
-  {"at": 40.0, "rig": "orbit", "target": [3887, 42, -3067], "distance": 24, "height": 10, "angle": 45, "turn": 90, "blend": 4.0}
+  {"at": 0.5, "rig": "fpv", "frame": "world", "target": "player", "ease": "linear", "look_height": 0.55, "seconds": 11.0,
+   "points": [[3930, 60, -3034], [3921, 52, -3043], [3913, 45.5, -3052], [3907, 42, -3058.5], [3903.5, 40.8, -3061.6]]},
+  {"at": 9.0, "rig": "trail", "target": "player", "blend": 2.5, "seconds": 37.9},
+  {"at": 40.9, "rig": "orbit", "target": [3887, 44, -3067.6], "distance": 26, "height": 22, "angle": 80, "turn": 90, "ease": "linear", "blend": 6.0}
 ]
 ```
 
