@@ -69,6 +69,7 @@ namespace cameraTools
                 foreach (string line in Reference) args.Context.AddString(line);
                 foreach (string line in Staging.StageCommands.Reference) args.Context.AddString(line);
                 foreach (string line in HideCommands.Reference) args.Context.AddString(line);
+                foreach (string line in AnimCommands.Reference) args.Context.AddString(line);
             });
 
             Command("ct_ui", "Window visibility and tab: ct_ui <show|hide|toggle|status> [camera|replay]", args =>

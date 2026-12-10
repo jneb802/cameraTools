@@ -82,6 +82,7 @@ namespace cameraTools
             MarkerCommands.Register();
             StageCommands.Register();
             PieceRender.Register();
+            AnimCommands.Register();
         }
 
         private void OnDestroy()
