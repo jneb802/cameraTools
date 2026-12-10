@@ -22,7 +22,7 @@ namespace cameraTools
         public float Forward;
         /// <summary>seat: how far the hips sit to the actor's right (+) or left (-) of the sit point, in metres.</summary>
         public float Side;
-        /// <summary>seat: how far the body sinks into the seat top (a cushion or clothes), in metres; below 0 lifts it.</summary>
+        /// <summary>seat: how far the body sinks into the seat top (a cushion or clothes); none: how far below its lowest point on the ground the body stands (a clip that kneels, then stands). Metres; below 0 lifts it.</summary>
         public float Sink;
         /// <summary>wall: the space left between the body (armor included, capes left out) and the wall, in metres.</summary>
         public float Gap = 0.01f;
@@ -185,10 +185,14 @@ namespace cameraTools
                 Name(wall.collider), Point(wall.point), Heading(normal), clearance - fit.Gap, lift);
         }
 
-        /// <summary>Stands the body where it is, its lowest sole on the ground.</summary>
+        /// <summary>
+        /// Stands the body where it is, the lowest point of the whole clip on the ground, then lowers it by the fit's sink.
+        /// A clip that kneels and then stands up needs a sink: the lowest point is a knee in the kneel, so without it the
+        /// standing pose it ends and holds on floats.
+        /// </summary>
         public static string Stand(Transform root, CustomAnimation anim)
         {
-            float lift = GroundLift(root, anim.SamplePoses(Samples));
+            float lift = GroundLift(root, anim.SamplePoses(Samples)) - (anim.Fit?.Sink ?? 0f);
             root.position += Vector3.up * lift;
             anim.Feet = FootFit.Measure(anim.SamplePoses(1)[0], null);
             return Text("ground_lift={0:F2}", lift);
