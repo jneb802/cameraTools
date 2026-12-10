@@ -172,7 +172,7 @@ namespace cameraTools.Replay
             _tracks = null;
             _highlights = null;
             Clock = null;
-            _ghostManager = new GhostManager(replay.Info);
+            _ghostManager = new GhostManager(replay);
             _media = new ReplayMediaPlayer(replay, Tracks);
             CameraRig = new ReplayCameraRig(replay);
             Music = new ReplayMusic();

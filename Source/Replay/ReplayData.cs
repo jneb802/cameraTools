@@ -115,7 +115,7 @@ namespace cameraTools.Replay
     public class ReplayFile
     {
         public const string Magic = "VRPL";
-        public const int Version = 11;
+        public const int Version = 12;
 
         /// <summary>The format version the file was saved with; older files lack some data.</summary>
         public int FileVersion = Version;
@@ -144,7 +144,7 @@ namespace cameraTools.Replay
         public float SampleRate = 30f;
         /// <summary>The recording player's character, or (0, 0) when unknown (files before version 10).</summary>
         public (long, uint) Recorder;
-        /// <summary>Level, health, faction and size of each recorded character (version 10 and later).</summary>
+        /// <summary>Level, health, faction and size of each recorded character (version 10 and later), and a player's look (version 12).</summary>
         public Dictionary<(long, uint), ActorInfo> Actors = new();
         /// <summary>Every hit the recording game processed (version 10 and later).</summary>
         public List<HitEvent> Hits = new();

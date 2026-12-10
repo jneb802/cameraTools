@@ -41,7 +41,7 @@ namespace cameraTools.Staging
         {
             if (Point is Vector3 point) return GroundSnap ? SnapToGround(point) : point;
             if (StageRoom.IsRoomName(Name)) return StageRoom.Resolve(Name);
-            if (StageRunner.FindActorCharacter(Name) is Character character) return character.transform.position;
+            if (StageRunner.ActorPosition(Name) is Vector3 actor) return actor;
             Marker marker = MarkerStore.Find(Name) ?? throw new ArgumentException($"'{Name}' is not an actor, a marker or a point");
             Vector3 anchor = marker.Kind == MarkerKind.Path && marker.waypoints.Count > 0 ? marker.waypoints[0].position : marker.position;
             return marker.Kind == MarkerKind.Shot ? marker.cameraPosition : anchor;
@@ -51,6 +51,7 @@ namespace cameraTools.Staging
         public Vector3 AimPoint()
         {
             if (Point == null && StageRunner.FindActorCharacter(Name) is Character character) return character.GetCenterPoint();
+            if (Point == null && StageRunner.Instance?.FindFigure(Name) is StagedFigure figure) return figure.AimPoint;
             Vector3 ground = Ground();
             return Point is Vector3 && !GroundSnap ? ground : ground + Vector3.up;
         }
@@ -74,7 +75,7 @@ namespace cameraTools.Staging
         }
     }
 
-    /// <summary>One staged creature or the player, placed when the scene starts.</summary>
+    /// <summary>One staged creature, the player, or a fake player (prefab "Player"), placed when the scene starts.</summary>
     internal sealed class StageActorSpec
     {
         public string Id = "";
@@ -96,8 +97,16 @@ namespace cameraTools.Staging
         public List<string> Gear = new();
         /// <summary>ZDO strings to keep while staged, for example {"VE_Encounter": ""} to keep a boss out of an Endgame run.</summary>
         public Dictionary<string, string> Zdo = new(StringComparer.Ordinal);
+        /// <summary>A fake player's body, hair, beard and colours.</summary>
+        public FigureLook Look = new();
+        /// <summary>A fake player starts with its hand items on its back.</summary>
+        public bool Sheathed;
+        /// <summary>The actor as written in the scene file or the command.</summary>
+        public JObject Json = new();
 
         public bool IsPlayer => string.Equals(Id, StageRunner.PlayerId, StringComparison.OrdinalIgnoreCase);
+        /// <summary>A fake player: the player model and animations without a networked player (<see cref="StagedFigure"/>).</summary>
+        public bool IsFigure => !IsPlayer && string.Equals(Prefab, StagedFigure.PrefabName, StringComparison.OrdinalIgnoreCase);
 
         public static StageActorSpec Parse(JObject json)
         {
@@ -116,7 +125,9 @@ namespace cameraTools.Staging
                 Opponent = Text(json, "opponent") ?? "",
                 Distance = json.Value<float?>("distance"),
                 Item = Text(json, "item") ?? "",
-                Gear = (json["gear"] as JArray ?? new JArray()).Select(g => g.Value<string>() ?? "").Where(g => g.Length > 0).ToList()
+                Gear = Names(json["gear"]),
+                Sheathed = json.Value<bool?>("sheathed") ?? false,
+                Json = (JObject)json.DeepClone()
             };
             if (json["zdo"] is JObject zdo)
                 foreach (JProperty pair in zdo.Properties()) spec.Zdo[pair.Name] = pair.Value.Type == JTokenType.Null ? "" : pair.Value.ToString();
@@ -126,8 +137,24 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"Actor {spec.Id} needs 'at'");
             if (spec.State != "hold" && spec.State != "sleep" && spec.State != "free")
                 throw new ArgumentException($"Actor {spec.Id}: state is hold, sleep or free, not '{spec.State}'");
+            if (spec.IsFigure)
+            {
+                if (spec.State != "hold") throw new ArgumentException($"Actor {spec.Id}: a fake player only holds (state=hold); give it a behaviour with an action");
+                if (spec.Take.Length > 0 || spec.Opponent.Length > 0 || spec.Health != null || spec.Zdo.Count > 0 || spec.Level != 1)
+                    throw new ArgumentException($"Actor {spec.Id}: a fake player has no take, opponent, health, level or zdo");
+                try { spec.Look = FigureLook.Parse(json); }
+                catch (ArgumentException error) { throw new ArgumentException($"Actor {spec.Id}: {error.Message}"); }
+            }
             return spec;
         }
+
+        /// <summary>A list of names: a JSON array, or one string of comma-separated names (the command form).</summary>
+        internal static List<string> Names(JToken? token) => token switch
+        {
+            JArray array => array.Select(g => g.Value<string>() ?? "").Select(g => g.Trim()).Where(g => g.Length > 0).ToList(),
+            JValue { Type: JTokenType.String } text => (text.Value<string>() ?? "").Split(',').Select(g => g.Trim()).Where(g => g.Length > 0).ToList(),
+            _ => new List<string>()
+        };
 
         internal static string? Text(JObject json, string key) => json[key]?.Type == JTokenType.Null ? null : json.Value<string>(key);
     }
@@ -162,8 +189,12 @@ namespace cameraTools.Staging
         public static readonly string[] Kinds =
         {
             "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
-            "step", "backstep", "strafe", "circle", "guide", "health"
+            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote"
         };
+        /// <summary>What a fake player can do.</summary>
+        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "equip", "unequip", "sheathe", "draw" };
+        /// <summary>What only a fake player can do.</summary>
+        public static readonly string[] FigureOnly = { "sit", "craft", "emote" };
         /// <summary>Moves that set the feet relative to the opponent.</summary>
         public static readonly string[] Footwork = { "step", "backstep", "strafe", "circle" };
 
@@ -222,6 +253,13 @@ namespace cameraTools.Staging
         /// <summary>A guide action: which guide, and the state to give it.</summary>
         public string Guide = "";
         public GuideState GuideState = GuideState.Active;
+        /// <summary>emote: the emote's name, as in the game's emote list (laugh, cheer, wave, sit, ...).</summary>
+        public string Emote = "";
+        /// <summary>A fake player's walk that repeats (circle: back to the first point; back: turn round at each end), or an emote
+        /// that plays again each time it ends (on).</summary>
+        public string Loop = "";
+        /// <summary>The action as written in the scene file or the command.</summary>
+        public JObject Json = new();
 
         public bool IsGuide => Do == "guide";
         public string Name => Label.Length > 0 ? Label : IsGuide ? $"guide.{Guide}" : $"{Actor}.{Do}";
@@ -263,7 +301,10 @@ namespace cameraTools.Staging
                 Metres = json.Value<float?>("metres"),
                 Degrees = json.Value<float?>("degrees") ?? 90f,
                 Against = StageActorSpec.Text(json, "against") ?? "",
-                Value = json.Value<float?>("value")
+                Value = json.Value<float?>("value"),
+                Emote = (StageActorSpec.Text(json, "emote") ?? "").ToLowerInvariant(),
+                Loop = json["loop"] is JToken loop && loop.Type == JTokenType.Boolean ? (loop.Value<bool>() ? "on" : "") : (StageActorSpec.Text(json, "loop") ?? "").ToLowerInvariant(),
+                Json = (JObject)json.DeepClone()
             };
             if (!Kinds.Contains(action.Do)) throw new ArgumentException($"'do' is one of {string.Join(", ", Kinds)}, not '{action.Do}'");
             if (action.T == null && action.After.Length == 0) action.T = 0f;
@@ -313,7 +354,42 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"{action.Name}: side is left, right, back or forward");
             if (action.Metres is float metres && (metres <= 0f || metres > 20f))
                 throw new ArgumentException($"{action.Name}: metres is above 0 and at most 20");
+            if (action.Do == "emote" && !FigureEmotes.Names.Contains(action.Emote))
+                throw new ArgumentException($"{action.Name}: emote is one of {string.Join(", ", FigureEmotes.Names)}, not '{action.Emote}'");
+            if (action.Do == "walk" && action.Loop == "on") action.Loop = "circle";
+            if (action.Loop.Length > 0 && !(action.Do == "walk" && action.Loop is "circle" or "back") && !(action.Do == "emote" && action.Loop == "on"))
+                throw new ArgumentException($"{action.Name}: loop is circle or back on a walk, or true on an emote");
+            if (action.Do == "walk" && action.Loop.Length > 0 && (action.To != null || action.Jump || action.Fly != null || action.Then != "hold"))
+                throw new ArgumentException($"{action.Name}: a looping walk has fixed points: no to, jump, fly or then");
             return action;
+        }
+
+        /// <summary>
+        /// One action, or the same action for a group: "actors": ["a", "b", "c"] (or "actor": "a,b,c") gives each actor
+        /// its own copy, each starting "stagger" seconds (default 0.2) after the one before, so a group does not move as one.
+        /// </summary>
+        public static List<StageAction> ParseGroup(JObject json)
+        {
+            List<string> actors = json["actors"] != null ? StageActorSpec.Names(json["actors"]) : StageActorSpec.Names(json["actor"]);
+            if (actors.Count <= 1)
+            {
+                JObject single = (JObject)json.DeepClone();
+                if (actors.Count == 1) single["actor"] = actors[0];
+                single.Remove("actors");
+                return new List<StageAction> { Parse(single) };
+            }
+            float stagger = json.Value<float?>("stagger") ?? 0.2f;
+            List<StageAction> group = new();
+            for (int i = 0; i < actors.Count; i++)
+            {
+                JObject copy = (JObject)json.DeepClone();
+                copy.Remove("actors");
+                copy["actor"] = actors[i];
+                if (StageActorSpec.Text(copy, "after") != null) copy["delay"] = (copy.Value<float?>("delay") ?? 0f) + i * stagger;
+                else copy["t"] = (copy.Value<float?>("t") ?? 0f) + i * stagger;
+                group.Add(Parse(copy));
+            }
+            return group;
         }
 
         /// <summary>Index of the point that follows 'to', or -1.</summary>
@@ -369,6 +445,9 @@ namespace cameraTools.Staging
             if (Against.Length > 0) parts.Add("against " + Against);
             if (Until.Length > 0) parts.Add("until " + Until);
             if (Value is float health) parts.Add(health.ToString("F0", CultureInfo.InvariantCulture));
+            if (Emote.Length > 0) parts.Add(Emote);
+            if (Loop.Length > 0) parts.Add("loop " + Loop);
+            if ((Do == "sit" || Do == "craft") && At != null) parts.Add("near " + At);
             return string.Join(" ", parts);
         }
     }
@@ -484,7 +563,7 @@ namespace cameraTools.Staging
                 scene.ClearDrops = clearJson.Value<bool?>("drops") ?? true;
             }
             foreach (JObject actor in (json["actors"] as JArray ?? new JArray()).OfType<JObject>()) scene.Actors.Add(StageActorSpec.Parse(actor));
-            foreach (JObject action in (json["actions"] as JArray ?? new JArray()).OfType<JObject>()) scene.Actions.Add(StageAction.Parse(action));
+            foreach (JObject action in (json["actions"] as JArray ?? new JArray()).OfType<JObject>()) scene.Actions.AddRange(StageAction.ParseGroup(action));
             foreach (JObject guide in (json["guides"] as JArray ?? new JArray()).OfType<JObject>()) scene.Guides.Add(StageGuide.Parse(guide));
 
             HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
@@ -514,6 +593,13 @@ namespace cameraTools.Staging
                     throw new ArgumentException($"Action {action.Name} changes guide {action.Guide}, which the scene does not have");
                 if (!action.IsGuide && !ids.Contains(action.Actor) && !string.Equals(action.Actor, StageRunner.PlayerId, StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException($"Action {action.Name} names actor {action.Actor}, which the scene does not have");
+                bool figure = scene.Actors.Any(a => a.IsFigure && a.Id.Equals(action.Actor, StringComparison.OrdinalIgnoreCase));
+                if (!action.IsGuide && figure && !StageAction.FigureKinds.Contains(action.Do))
+                    throw new ArgumentException($"Action {action.Name}: {action.Actor} is a fake player; it can {string.Join(", ", StageAction.FigureKinds)}");
+                if (!action.IsGuide && !figure && StageAction.FigureOnly.Contains(action.Do))
+                    throw new ArgumentException($"Action {action.Name}: only a fake player (prefab Player) can {action.Do}");
+                if (!action.IsGuide && !figure && action.Loop.Length > 0)
+                    throw new ArgumentException($"Action {action.Name}: only a fake player's walk or emote loops");
                 if (action.After.Length > 0 && !Known(action.After))
                     throw new ArgumentException($"Action {action.Name} waits for '{action.After}', which is not a label or <actor or label>.<{string.Join("|", StageEvents.Names)}>");
             }
