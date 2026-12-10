@@ -170,6 +170,7 @@ namespace cameraTools.Staging
         private static readonly int SidewaySpeed = Animator.StringToHash("sideway_speed");
         private static readonly int TurnSpeed = Animator.StringToHash("turn_speed");
         private static readonly int OnGround = Animator.StringToHash("onGround");
+        private static readonly int Wakeup = Animator.StringToHash("wakeup");
         private static readonly int StateF = Animator.StringToHash("statef");
         private static readonly int StateI = Animator.StringToHash("statei");
         private static readonly int Crafting = Animator.StringToHash("crafting");
@@ -264,7 +265,10 @@ namespace cameraTools.Staging
                 figure._animator.applyRootMotion = false;
                 figure._animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 figure._animator.SetBool(OnGround, true);
-                // The player prefab's Animator starts in the spawn pose, kneeling for about 2 s; a fake player starts standing.
+                // The player prefab's Animator starts in the spawn pose, kneeling while its "wakeup" flag is set (Player clears
+                // it a second after spawn); a fake player starts standing. Without clearing the flag an actor with no action
+                // at the start stays hunched over, and walks hunched, until an emote or clip moves it out of that state.
+                figure._animator.SetBool(Wakeup, false);
                 figure._animator.Update(3f);
                 // The player prefab's rigidbody interpolates: each frame it pulls the transform back toward its last
                 // physics position, so a walk set through the transform moves at about half speed.
