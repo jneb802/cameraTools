@@ -21,7 +21,7 @@ namespace cameraTools
         {
             "ct_anim load <bundle> - load the animation clips in an asset bundle file; a bare name is read from BepInEx/config/cameraTools/animations/.",
             "ct_anim list - loaded clips with length, humanoid flag and loop flag.",
-            "ct_anim play <clip> [target=player|<object name>] [speed=1] [fade=0.3] [root=on|off] [ik=on|off] - play a clip on the character (this client only). root=on moves the character by the clip's own root motion (walks); ik=on keeps the game's foot and look IK.",
+            "ct_anim play <clip> [target=player|<fake player id>|<object name>] [speed=1] [fade=0.3] [root=on|off] [ik=on|off] - play a clip on the character (this client only; replays record it). root=on moves the character by the clip's own root motion (walks); ik=on keeps the game's foot and look IK.",
             "ct_anim stop [target] [fade=0.3] - give the character back to its own animations. ct_anim status - what plays where."
         };
 
@@ -90,22 +90,27 @@ namespace cameraTools
             return $"loaded={clips.Length} from={Path.GetFileName(path)} clips=" + string.Join(",", clips.Select(c => c.name));
         }
 
-        /// <summary>The Animator of the local player, or of the nearest character whose object name starts with the name.</summary>
+        /// <summary>
+        /// The Animator of the local player, of the fake player (ct_stage) with that id, or of the nearest character or
+        /// fake player whose object name starts with the name.
+        /// </summary>
         private static Animator Target(string name)
         {
-            Character? character;
+            GameObject body;
             if (name.Equals("player", StringComparison.OrdinalIgnoreCase))
-                character = Player.m_localPlayer ?? throw new InvalidOperationException("No local player");
+                body = (Player.m_localPlayer ?? throw new InvalidOperationException("No local player")).gameObject;
             else
             {
                 Vector3 from = Utils.GetMainCamera()?.transform.position ?? Vector3.zero;
-                character = Character.GetAllCharacters()
-                    .Where(c => c != null && c.name.StartsWith(name, StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(c => Vector3.Distance(c.transform.position, from)).FirstOrDefault()
-                    ?? throw new ArgumentException($"No character named {name}*");
+                body = Staging.StagedFigure.Live.FirstOrDefault(f => f != null && f.Id.Equals(name, StringComparison.OrdinalIgnoreCase))?.gameObject
+                    ?? Character.GetAllCharacters().Where(c => c != null).Select(c => c.gameObject)
+                        .Concat(Staging.StagedFigure.Live.Where(f => f != null).Select(f => f.gameObject))
+                        .Where(o => o.name.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(o => Vector3.Distance(o.transform.position, from)).FirstOrDefault()
+                    ?? throw new ArgumentException($"No character or fake player named {name}*");
             }
-            Animator animator = character.GetComponentInChildren<Animator>() ?? throw new InvalidOperationException(character.name + " has no Animator");
-            if (!animator.isHuman) throw new InvalidOperationException(character.name + " has a Generic rig: Humanoid clips need a humanoid avatar");
+            Animator animator = body.GetComponentInChildren<Animator>() ?? throw new InvalidOperationException(body.name + " has no Animator");
+            if (!animator.isHuman) throw new InvalidOperationException(body.name + " has a Generic rig: Humanoid clips need a humanoid avatar");
             return animator;
         }
 
@@ -126,13 +131,16 @@ namespace cameraTools
     /// <summary>
     /// One character's outside clip: a PlayableGraph with an output on the character's Animator. The output's weight
     /// blends the clip over the Animator Controller, so fade in and out need no controller states. With root=on the clip's
-    /// root motion moves the character's body (the game uses root motion only in attacks, dodges and emotes).
+    /// root motion moves the character's body (the game uses root motion only in attacks, dodges and emotes), or a fake
+    /// player's object. The replay recorder samples the bones after the Animator ran, so a recording keeps the clip.
     /// </summary>
     internal sealed class CustomAnimation : MonoBehaviour
     {
         private Animator _animator = null!;
         private Rigidbody? _body;
         private ZNetView? _view;
+        /// <summary>A fake player (ct_stage) has no Character or physics: root motion moves its object along the floor.</summary>
+        private Transform? _figure;
         private PlayableGraph _graph;
         private AnimationPlayableOutput _output;
         private AnimationClipPlayable _playable;
@@ -149,6 +157,7 @@ namespace cameraTools
             Character character = GetComponentInParent<Character>();
             _body = character != null ? character.GetComponent<Rigidbody>() : null;
             _view = character != null ? character.GetComponent<ZNetView>() : null;
+            _figure = GetComponentInParent<Staging.StagedFigure>()?.transform;
         }
 
         internal void Play(AnimationClip clip, float speed, float fade, bool root, bool ik)
@@ -195,10 +204,11 @@ namespace cameraTools
         /// </summary>
         private void OnAnimatorMove()
         {
-            if (!_root || !_graph.IsValid() || _body == null || (_view != null && _view.IsValid() && !_view.IsOwner())) return;
+            if (!_root || !_graph.IsValid() || (_view != null && _view.IsValid() && !_view.IsOwner())) return;
             Vector3 delta = _animator.deltaPosition;
             delta.y = 0f;
-            _body.position += delta;
+            if (_body != null) _body.position += delta;
+            else if (_figure != null) _figure.position = Staging.StagedFigure.Settle(_figure.position + delta);
         }
 
         private void DestroyGraph()
