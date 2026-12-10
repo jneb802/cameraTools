@@ -24,6 +24,7 @@ namespace cameraTools.Staging
             "ct_stage spawn <id> Player <x> <y|ground> <z> [facing=deg|toward=..] [gear=item,item] [sheathed=true] [body=male|female] [hair=HairN|none] [beard=BeardN|none] [skin=0-1] [hair_tone=0-1] [hair_shade=0-1]",
             "  - a fake player: the player model and animations, dressed by item names, with no network object. It is never saved, creatures and wards ignore it,",
             "    and it is gone after ct_stage clear, logout or a world reload. Recordings and renders show it. Unset look values come from the id. A scene actor writes the look keys in \"look\": {...}.",
+            "    Indoors give places as x,y,z with the floor height (it settles on the floor within 1 m): an x,z point snaps to the highest surface, which can be the roof.",
             "  A fake player can: hold, place, face, walk (loop=circle|back repeats it), sit [at=<near point>] (the nearest free chair, bench or throne within 3 m),",
             "  craft [at=<near point>] (the nearest crafting station within 5 m: it steps up, faces it and plays the station's animation), emote emote=<name> [loop=true],",
             "  equip|unequip item=<name>, sheathe, draw. Emotes: " + string.Join(", ", FigureEmotes.Names) + ".",

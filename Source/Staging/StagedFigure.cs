@@ -217,6 +217,7 @@ namespace cameraTools.Staging
             if (ObjectDB.instance == null || ZNetScene.instance == null) throw new InvalidOperationException("Load a world first");
             FigureLook look = spec.Look.Resolve(spec.Id);
             Quaternion rotation = facing is Vector3 f && Flat(f) is Vector3 flat ? Quaternion.LookRotation(flat) : Quaternion.identity;
+            at = Settle(at);
             GameObject body = GhostManager.CreateVisual(StageRunner.FindPrefab(PrefabName), at, rotation);
             body.name = "ct_fake_player_" + spec.Id;
             StagedFigure figure = body.AddComponent<StagedFigure>();
@@ -293,7 +294,7 @@ namespace cameraTools.Staging
                 case "place":
                 {
                     EndState();
-                    Vector3 at = action.At!.Ground();
+                    Vector3 at = Settle(action.At!.Ground());
                     Vector3? look = action.Toward != null ? action.Toward.Ground() - at : action.Facing is float f ? StagedActor.Compass(f) : null;
                     transform.position = at;
                     if (Flat(look) is Vector3 flat)
@@ -332,14 +333,14 @@ namespace cameraTools.Staging
                     return;
                 case "sit":
                     EndState();
-                    Sit(action.At?.Ground() ?? Position);
+                    Sit(Near(action.At));
                     Begin(action, FigureMode.Sit);
                     Behaviour = action;
                     runner.ActionFinished(action);
                     return;
                 case "craft":
                     EndState();
-                    Craft(action.At?.Ground() ?? Position);
+                    Craft(Near(action.At));
                     Begin(action, FigureMode.Craft);
                     Behaviour = action;
                     runner.ActionFinished(action);
@@ -418,12 +419,27 @@ namespace cameraTools.Staging
 
         private static readonly HashSet<Chair> Taken = new();
 
+        /// <summary>
+        /// Where to look for a seat or a station: the action's point, else where the actor stands. A point without a height
+        /// ([x, z]) is matched across the ground only, because indoors the ground snap can land on the roof; the height
+        /// then comes from the actor.
+        /// </summary>
+        private Vector3 Near(StageTarget? target)
+        {
+            if (target == null) return Position;
+            Vector3 point = target.Ground();
+            return target.Point != null && target.GroundSnap ? new Vector3(point.x, Position.y, point.z) : point;
+        }
+
+        /// <summary>Distance across the ground, with things more than 2.5 m above or below left out (another floor).</summary>
+        private static float Reach(Vector3 from, Vector3 to) => Mathf.Abs(from.y - to.y) > 2.5f ? float.MaxValue : Utils.DistanceXZ(from, to);
+
         private void Sit(Vector3 near)
         {
             Chair chair = UnityEngine.Object.FindObjectsByType<Chair>(FindObjectsSortMode.None)
                               .Where(c => c != null && c.m_attachPoint != null && !Taken.Contains(c) && !c.m_inShip
-                                          && Vector3.Distance(c.m_attachPoint.position, near) <= ChairSearch)
-                              .OrderBy(c => Vector3.Distance(c.m_attachPoint.position, near))
+                                          && Reach(c.m_attachPoint.position, near) <= ChairSearch)
+                              .OrderBy(c => Reach(c.m_attachPoint.position, near))
                               .FirstOrDefault()
                           ?? throw new InvalidOperationException($"No free chair, bench or throne within {ChairSearch:F0} m of {Point(near)}");
             _chair = chair;
@@ -445,8 +461,8 @@ namespace cameraTools.Staging
         private void Craft(Vector3 near)
         {
             CraftingStation station = CraftingStation.m_allStations
-                                          .Where(s => s != null && s.m_useAnimation > 0 && Utils.DistanceXZ(s.transform.position, near) <= StationSearch)
-                                          .OrderBy(s => Utils.DistanceXZ(s.transform.position, near))
+                                          .Where(s => s != null && s.m_useAnimation > 0 && Reach(s.transform.position, near) <= StationSearch)
+                                          .OrderBy(s => Reach(s.transform.position, near))
                                           .FirstOrDefault()
                                       ?? throw new InvalidOperationException($"No crafting station within {StationSearch:F0} m of {Point(near)}");
             _station = station;
@@ -728,6 +744,9 @@ namespace cameraTools.Staging
             transform.rotation = Quaternion.RotateTowards(transform.rotation, goal, TurnRate * dt);
             return Quaternion.Angle(transform.rotation, goal);
         }
+
+        /// <summary>The floor under a point given up to 1 m too high or too low (a point read from a map or a save).</summary>
+        private static Vector3 Settle(Vector3 point) => new(point.x, Floor(point, point.y + StepUp) ?? point.y, point.z);
 
         /// <summary>The highest surface under a point, searched from 'top' down 4 m.</summary>
         private static float? Floor(Vector3 point, float top) =>
