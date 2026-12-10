@@ -20,7 +20,15 @@ namespace cameraTools.Staging
             "ct_stage status | log [lines] | list - scene state and every actor; what happened and when; the scene files.",
             "ct_stage room <id|clear|status|list> [move=true|false] [hide=true|false] [height=4500] - build a mod room (Valheim Endgame's rooms, such as uber_elder_rootbound) in this world 4,500 m up, move the player just inside it (the room's environment applies) and hide the player's model; clear removes it and returns the player. Actors can then be placed at room.boss, room.stand or room.origin. A scene file has \"room\": \"<id>\" or {id, move, hide, height}.",
             "ct_stage spawn <id> <prefab> <x> <y|ground> <z>|room.boss [facing=deg] [toward=<actor|marker|x,z>] [level=n] [health=n] [state=hold|sleep|free] - a held creature at a point.",
-            "ct_stage take <id> <creature name> [radius=40] - stage the nearest creature of that name. ct_stage remove <id> - despawn a staged creature or free the player.",
+            "ct_stage take <id> <creature name> [radius=40] - stage the nearest creature of that name. ct_stage remove <id> - despawn a staged creature or fake player, or free the player.",
+            "ct_stage spawn <id> Player <x> <y|ground> <z> [facing=deg|toward=..] [gear=item,item] [sheathed=true] [body=male|female] [hair=HairN|none] [beard=BeardN|none] [skin=0-1] [hair_tone=0-1] [hair_shade=0-1]",
+            "  - a fake player: the player model and animations, dressed by item names, with no network object. It is never saved, creatures and wards ignore it,",
+            "    and it is gone after ct_stage clear, logout or a world reload. Recordings and renders show it. Unset look values come from the id. A scene actor writes the look keys in \"look\": {...}.",
+            "  A fake player can: hold, place, face, walk (loop=circle|back repeats it), sit [at=<near point>] (the nearest free chair, bench or throne within 3 m),",
+            "  craft [at=<near point>] (the nearest crafting station within 5 m: it steps up, faces it and plays the station's animation), emote emote=<name> [loop=true],",
+            "  equip|unequip item=<name>, sheathe, draw. Emotes: " + string.Join(", ", FigureEmotes.Names) + ".",
+            "  Groups: ct_stage do a,b,c emote emote=laugh loop=true [stagger=0.2], or \"actors\": [\"a\", \"b\", \"c\"] in a scene action: each starts stagger s after the one before.",
+            "ct_stage save <scene> [replace=true] - write every fake player (look, gear, place, and its walk, seat, station or emote) to scenes/<scene>.json, a scene that does not clear the area.",
             "ct_stage do <id|player> <hold|walk|face|attack|press|block|parry|dodge|step|backstep|strafe|circle|release|wake|sleep|place|equip|unequip|health> [key=value ...] - one action now.",
             "  Keys: points=x,z;x,y,z path=<marker> route=<route file> to=<actor|marker|x,z> stop=m pace=walk|run|sprint then=hold|release toward=<actor|marker|x,z> facing=deg attacks=name,name gap=s count=n",
             "  hold=s (attack button) secondary=true hunt=true|false target=<actor> at=x,y,z item=<prefab> value=<health> until=<event> side=left|right|back|forward metres=m degrees=n against=<actor> after=<label or event> delay=s.",
@@ -37,7 +45,7 @@ namespace cameraTools.Staging
 
         internal static void Register()
         {
-            new Terminal.ConsoleCommand("ct_stage", "Stage creatures and the player: ct_stage <run|stop|clear|status|log|list|room|spawn|take|remove|do|attacks|guide> ...", args =>
+            new Terminal.ConsoleCommand("ct_stage", "Stage creatures, fake players and the player: ct_stage <run|stop|clear|status|log|list|save|room|spawn|take|remove|do|attacks|guide> ...", args =>
             {
                 try
                 {
@@ -116,10 +124,11 @@ namespace cameraTools.Staging
                     if (args.Length > 2 && Player.m_localPlayer != null)
                         cleared = StageRunner.ClearArea(Player.m_localPlayer.transform.position, CommandText.Number(args[2], 1, 500, "radius"), drops: true);
                     int guides = StageGuides.Instance?.Clear() ?? 0;
-                    return $"OK: removed {removed} staged actors{room}, {cleared} other creatures and {guides} guides";
+                    return $"OK: removed {removed} staged actors and fake players{room}, {cleared} other creatures and {guides} guides";
                 }
                 case "status":
                     return "OK: " + Runner.StatusLine() + " " + StageRoom.Status() + string.Concat(Runner.Actors.Where(a => a != null).Select(a => "\n" + a.StatusLine()))
+                           + string.Concat(Runner.Figures.Select(f => "\n" + f.StatusLine()))
                            + string.Concat((StageGuides.Instance?.All ?? Enumerable.Empty<StageGuide>()).Select(g => "\n" + g.Describe()));
                 case "guide":
                     return "OK: " + Guide(args);
@@ -129,6 +138,12 @@ namespace cameraTools.Staging
                 {
                     int lines = args.Length > 2 ? (int)CommandText.Number(args[2], 1, 400, "lines") : 60;
                     return "OK: " + Runner.StatusLine() + string.Concat(Runner.LogLines(lines).Select(l => "\n" + l));
+                }
+                case "save":
+                {
+                    Dictionary<string, string> options = Options(args, 3);
+                    return "OK: " + Runner.SaveFigures(CommandText.Arg(args, 2, "ct_stage save <scene> [replace=true]"),
+                        options.TryGetValue("replace", out string replace) && bool.Parse(replace));
                 }
                 case "list":
                 {
@@ -148,7 +163,7 @@ namespace cameraTools.Staging
                         CommandText.Number(CommandText.Arg(args, 4, usage), -30000, 30000, "x"),
                         IsGround(CommandText.Arg(args, 5, usage)) ? JValue.CreateNull() : new JValue(CommandText.Number(args[5], -1000, 10000, "y")),
                         CommandText.Number(CommandText.Arg(args, 6, usage), -30000, 30000, "z"));
-                    StagedActor actor = Runner.Create(StageActorSpec.Parse(json));
+                    IStageActor actor = Runner.Create(StageActorSpec.Parse(json));
                     return "OK: " + actor.StatusLine();
                 }
                 case "take":
@@ -157,30 +172,38 @@ namespace cameraTools.Staging
                     JObject json = OptionsJson(args, 4);
                     json["id"] = CommandText.Arg(args, 2, usage);
                     json["take"] = CommandText.Arg(args, 3, usage);
-                    StagedActor actor = Runner.Create(StageActorSpec.Parse(json));
+                    IStageActor actor = Runner.Create(StageActorSpec.Parse(json));
                     return "OK: " + actor.StatusLine();
                 }
                 case "remove":
                 {
-                    StagedActor actor = Runner.Actor(CommandText.Arg(args, 2, "ct_stage remove <id>"));
+                    IStageActor actor = Runner.AnyActor(CommandText.Arg(args, 2, "ct_stage remove <id>"));
                     Runner.Remove(actor);
                     return $"OK: removed {actor.Id}";
                 }
                 case "do":
                 {
-                    const string usage = "ct_stage do <id> <action> [key=value ...]";
+                    const string usage = "ct_stage do <id[,id...]> <action> [key=value ...]";
                     JObject json = OptionsJson(args, 4);
                     json["actor"] = CommandText.Arg(args, 2, usage);
                     json["do"] = CommandText.Arg(args, 3, usage);
-                    StageAction action = StageAction.Parse(json);
-                    StagedActor actor = Runner.Actor(action.Actor);
-                    if (action.After.Length > 0)
+                    List<StageAction> group = StageAction.ParseGroup(json);
+                    foreach (StageAction member in group) Runner.AnyActor(member.Actor);
+                    List<string> lines = new();
+                    foreach (StageAction action in group)
                     {
-                        Runner.Queue(action);
-                        return $"OK: queued {action.Describe()} after '{action.After}'{(action.Delay > 0f ? $" + {action.Delay.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}; {Runner.PendingCount} waiting";
+                        // A group's later members wait their stagger: they are queued on the scene clock like timed scene actions.
+                        if (action.After.Length > 0 || action.T is > 0f)
+                        {
+                            if (action.After.Length > 0) Runner.Queue(action);
+                            else Runner.QueueTimed(action);
+                            lines.Add($"queued {action.Describe()}{(action.After.Length > 0 ? $" after '{action.After}'" : "")}{(action.Delay > 0f ? $" + {action.Delay.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}{(action.T is float t && t > 0f ? $" in {t.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}");
+                            continue;
+                        }
+                        Runner.Apply(action);
+                        lines.Add($"{action.Describe()}; " + Runner.AnyActor(action.Actor).StatusLine());
                     }
-                    Runner.Apply(action);
-                    return $"OK: {action.Describe()}; " + actor.StatusLine();
+                    return "OK: " + string.Join("\n", lines);
                 }
                 case "attacks":
                     return "OK: " + Attacks(CommandText.Arg(args, 2, "ct_stage attacks <id|prefab>"));

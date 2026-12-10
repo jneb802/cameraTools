@@ -150,7 +150,7 @@ namespace cameraTools.Replay
             _structures = new StructureRecorder(_currentReplay);
             // Switch the characters already loaded now, so that the first sample is a live pose and not a culled one.
             foreach (ZNetView nview in ZNetScene.instance.m_instances.Values)
-                if (nview != null && nview.GetComponent<Character>() != null) AlwaysAnimate(nview);
+                if (nview != null && nview.GetComponent<Character>() != null) AlwaysAnimate(nview.gameObject);
             cameraToolsPlugin.TemplateLogger.LogInfo($"Recording started: {RecordingName}");
             return true;
         }
@@ -199,9 +199,9 @@ namespace cameraTools.Replay
             });
         }
 
-        private void AlwaysAnimate(ZNetView nview)
+        private void AlwaysAnimate(GameObject root)
         {
-            foreach (Animator child in nview.GetComponentsInChildren<Animator>(true))
+            foreach (Animator child in root.GetComponentsInChildren<Animator>(true))
                 if (child.cullingMode != AnimatorCullingMode.AlwaysAnimate && !_culling.ContainsKey(child))
                 {
                     _culling[child] = child.cullingMode;
@@ -347,71 +347,31 @@ namespace cameraTools.Replay
                     StateI = zdo.GetInt(ZdoSalt + Hash_StateI, 0)
                 };
 
-                Animator animator = nview.GetComponentInChildren<Animator>();
-                if (animator != null)
-                {
-                    if (!_bones.TryGetValue(animator, out List<(string Path, Transform Bone)> bones))
-                    {
-                        AlwaysAnimate(nview);
-                        bones = new List<(string, Transform)>();
-                        HashSet<Transform> included = new HashSet<Transform>();
-                        foreach (SkinnedMeshRenderer renderer in nview.GetComponentsInChildren<SkinnedMeshRenderer>())
-                            foreach (Transform bone in renderer.bones)
-                                for (Transform current = bone; current != null && current != nview.transform; current = current.parent)
-                                    if (included.Add(current)) bones.Add((PosePath(current, nview.transform), current));
-                        _bones[animator] = bones;
-                    }
-                    if (character != null && LeaveOutRestPose(animator, nview, bones)) continue;
-                    snapshot.Pose = new List<BonePose>(bones.Count);
-                    foreach ((string path, Transform bone) in bones)
-                        if (bone != null) snapshot.Pose.Add(new BonePose { Path = path, Position = bone.localPosition, Rotation = bone.localRotation, Scale = bone.localScale });
-                }
-
-                var visEquip = nview.GetComponent<VisEquipment>();
-                if (visEquip != null)
-                {
-                    snapshot.HasEquipment = true;
-                    snapshot.LeftItem = visEquip.m_leftItem;
-                    snapshot.LeftItemVariant = visEquip.m_leftItemVariant;
-                    snapshot.RightItem = visEquip.m_rightItem;
-                    snapshot.ChestItem = visEquip.m_chestItem;
-                    snapshot.LegItem = visEquip.m_legItem;
-                    snapshot.HelmetItem = visEquip.m_helmetItem;
-                    snapshot.ShoulderItem = visEquip.m_shoulderItem;
-                    snapshot.ShoulderItemVariant = visEquip.m_shoulderItemVariant;
-                    snapshot.UtilityItem = visEquip.m_utilityItem;
-                    snapshot.TrinketItem = visEquip.m_trinketItem ?? "";
-                    snapshot.BeardItem = visEquip.m_beardItem;
-                    snapshot.HairItem = visEquip.m_hairItem;
-                    snapshot.LeftBackItem = visEquip.m_leftBackItem;
-                    snapshot.LeftBackItemVariant = visEquip.m_leftBackItemVariant;
-                    snapshot.RightBackItem = visEquip.m_rightBackItem;
-                }
-
-                if (character != null)
-                {
-                    _events?.Sample(character, snapshot.ZdoUserID, snapshot.ZdoID, elapsed);
-                    if (!_currentReplay.Actors.ContainsKey((snapshot.ZdoUserID, snapshot.ZdoID)))
-                    {
-                        CombatData.Size(character.gameObject, out float height, out float radius);
-                        _currentReplay.Actors[(snapshot.ZdoUserID, snapshot.ZdoID)] = new ActorInfo
-                        {
-                            Level = character.GetLevel(), MaxHealth = character.GetMaxHealth(), Faction = character.m_faction.ToString(),
-                            IsPlayer = character.IsPlayer(), Height = height, Radius = radius
-                        };
-                    }
-                }
                 if (projectile != null && !_currentReplay.ProjectileOwners.ContainsKey((snapshot.ZdoUserID, snapshot.ZdoID)) && projectile.m_owner != null)
                 {
                     ZDOID owner = projectile.m_owner.GetZDOID();
                     _currentReplay.ProjectileOwners[(snapshot.ZdoUserID, snapshot.ZdoID)] = (owner.UserID, owner.ID);
                 }
-                snapshot.Visual = ReplayVisuals.Capture(nview.gameObject, ragdoll != null, ref _estimatedBytes);
-                if (_actors.Add((snapshot.ZdoUserID, snapshot.ZdoID)))
-                    _currentReplay.Info.Prefabs[snapshot.PrefabHash] = Utils.GetPrefabName(nview.gameObject);
-                frame.Entities.Add(snapshot);
-                _media?.Sounds(nview.gameObject, elapsed, ref _estimatedBytes);
-                _estimatedBytes += 256 + (snapshot.Pose?.Count ?? 0) * 80L;
+                AddEntity(frame, snapshot, nview.gameObject, character, ragdoll != null, elapsed);
+            }
+
+            // Fake players (ct_stage) have no ZDO; they are recorded as characters under their own keys.
+            foreach (Staging.StagedFigure figure in Staging.StagedFigure.Live)
+            {
+                if (figure == null) continue;
+                if (Player.m_localPlayer != null && Vector3.Distance(figure.transform.position, Player.m_localPlayer.transform.position) > 150f) continue;
+                EntitySnapshot snapshot = figure.Snapshot();
+                if (!_currentReplay.Actors.ContainsKey((snapshot.ZdoUserID, snapshot.ZdoID)))
+                {
+                    CombatData.Size(figure.gameObject, out float height, out float radius);
+                    // Not a player: a shot that features "the player" must not pick a fake one.
+                    _currentReplay.Actors[(snapshot.ZdoUserID, snapshot.ZdoID)] = new ActorInfo
+                    {
+                        Level = 1, Faction = Character.Faction.Players.ToString(), IsPlayer = false, Height = height, Radius = radius
+                    };
+                    _currentReplay.ActorNames[(snapshot.ZdoUserID, snapshot.ZdoID)] = figure.Id;
+                }
+                AddEntity(frame, snapshot, figure.gameObject, null, false, elapsed);
             }
 
             _currentReplay.Frames.Add(frame);
@@ -419,6 +379,86 @@ namespace cameraTools.Replay
             _structures?.Sample(elapsed);
 
             _scene?.Update(frame.Time, ref _estimatedBytes);
+        }
+
+        /// <summary>
+        /// Adds one character, projectile, ragdoll or item to the frame: its bone pose, equipment, look and visual state.
+        /// A character whose Animator has not run yet is left out of the frame.
+        /// </summary>
+        private void AddEntity(ReplayFrame frame, EntitySnapshot snapshot, GameObject root, Character? character, bool ragdoll, float elapsed)
+        {
+            ReplayFile replay = _currentReplay!;
+            (long, uint) key = (snapshot.ZdoUserID, snapshot.ZdoID);
+            Animator animator = root.GetComponentInChildren<Animator>();
+            if (animator != null)
+            {
+                if (!_bones.TryGetValue(animator, out List<(string Path, Transform Bone)> bones))
+                {
+                    AlwaysAnimate(root);
+                    bones = new List<(string, Transform)>();
+                    HashSet<Transform> included = new HashSet<Transform>();
+                    foreach (SkinnedMeshRenderer renderer in root.GetComponentsInChildren<SkinnedMeshRenderer>())
+                        foreach (Transform bone in renderer.bones)
+                            for (Transform current = bone; current != null && current != root.transform; current = current.parent)
+                                if (included.Add(current)) bones.Add((PosePath(current, root.transform), current));
+                    _bones[animator] = bones;
+                }
+                if (character != null && LeaveOutRestPose(animator, root, snapshot.PrefabHash, bones)) return;
+                snapshot.Pose = new List<BonePose>(bones.Count);
+                foreach ((string path, Transform bone) in bones)
+                    if (bone != null) snapshot.Pose.Add(new BonePose { Path = path, Position = bone.localPosition, Rotation = bone.localRotation, Scale = bone.localScale });
+            }
+
+            VisEquipment visEquip = root.GetComponent<VisEquipment>();
+            if (visEquip != null)
+            {
+                snapshot.HasEquipment = true;
+                snapshot.LeftItem = visEquip.m_leftItem;
+                snapshot.LeftItemVariant = visEquip.m_leftItemVariant;
+                snapshot.RightItem = visEquip.m_rightItem;
+                snapshot.ChestItem = visEquip.m_chestItem;
+                snapshot.LegItem = visEquip.m_legItem;
+                snapshot.HelmetItem = visEquip.m_helmetItem;
+                snapshot.ShoulderItem = visEquip.m_shoulderItem;
+                snapshot.ShoulderItemVariant = visEquip.m_shoulderItemVariant;
+                snapshot.UtilityItem = visEquip.m_utilityItem;
+                snapshot.TrinketItem = visEquip.m_trinketItem ?? "";
+                snapshot.BeardItem = visEquip.m_beardItem;
+                snapshot.HairItem = visEquip.m_hairItem;
+                snapshot.LeftBackItem = visEquip.m_leftBackItem;
+                snapshot.LeftBackItemVariant = visEquip.m_leftBackItemVariant;
+                snapshot.RightBackItem = visEquip.m_rightBackItem;
+            }
+
+            if (character != null)
+            {
+                _events?.Sample(character, snapshot.ZdoUserID, snapshot.ZdoID, elapsed);
+                if (!replay.Actors.ContainsKey(key))
+                {
+                    CombatData.Size(character.gameObject, out float height, out float radius);
+                    replay.Actors[key] = new ActorInfo
+                    {
+                        Level = character.GetLevel(), MaxHealth = character.GetMaxHealth(), Faction = character.m_faction.ToString(),
+                        IsPlayer = character.IsPlayer(), Height = height, Radius = radius
+                    };
+                }
+            }
+            // A player's body and colours: VisEquipment reads them from the ZDO when there is one (UpdateBaseModel, UpdateColors).
+            if (visEquip != null && visEquip.m_isPlayer && replay.Actors.TryGetValue(key, out ActorInfo info) && !info.HasLook)
+            {
+                ZDO? zdo = root.GetComponent<ZNetView>() is ZNetView view && view.IsValid() ? view.GetZDO() : null;
+                info.HasLook = true;
+                info.Model = zdo?.GetInt(ZDOVars.s_modelIndex) ?? visEquip.m_modelIndex;
+                info.SkinColor = zdo?.GetVec3(ZDOVars.s_skinColor, Vector3.one) ?? visEquip.m_skinColor;
+                info.HairColor = zdo?.GetVec3(ZDOVars.s_hairColor, Vector3.one) ?? visEquip.m_hairColor;
+                replay.Actors[key] = info;
+            }
+            snapshot.Visual = ReplayVisuals.Capture(root, ragdoll, ref _estimatedBytes);
+            if (_actors.Add(key))
+                replay.Info.Prefabs[snapshot.PrefabHash] = Utils.GetPrefabName(root);
+            frame.Entities.Add(snapshot);
+            _media?.Sounds(root, elapsed, ref _estimatedBytes);
+            _estimatedBytes += 256 + (snapshot.Pose?.Count ?? 0) * 80L;
         }
 
         private void OnDestroy()
@@ -478,12 +518,12 @@ namespace cameraTools.Replay
         /// Animator has not run yet. Its sample is left out, so the replay starts it at its first animated pose.
         /// After <see cref="MaxRestSamples"/> samples the pose is kept: some characters really stand in their rest pose.
         /// </summary>
-        private bool LeaveOutRestPose(Animator animator, ZNetView nview, List<(string Path, Transform Bone)> bones)
+        private bool LeaveOutRestPose(Animator animator, GameObject root, int prefabHash, List<(string Path, Transform Bone)> bones)
         {
             if (_restSamples.TryGetValue(animator, out int left) && left < 0) return false;
-            if (_currentReplay!.Frames.Count == 0 || left >= MaxRestSamples || !InRestPose(nview, bones))
+            if (_currentReplay!.Frames.Count == 0 || left >= MaxRestSamples || !InRestPose(prefabHash, bones))
             {
-                if (left > 0) cameraToolsPlugin.TemplateLogger.LogInfo($"[ReplayRecorder] {Utils.GetPrefabName(nview.gameObject)}: {left} samples left out until its Animator ran");
+                if (left > 0) cameraToolsPlugin.TemplateLogger.LogInfo($"[ReplayRecorder] {Utils.GetPrefabName(root)}: {left} samples left out until its Animator ran");
                 _restSamples[animator] = -1;
                 return false;
             }
@@ -491,9 +531,9 @@ namespace cameraTools.Replay
             return true;
         }
 
-        private static bool InRestPose(ZNetView nview, List<(string Path, Transform Bone)> bones)
+        private static bool InRestPose(int prefabHash, List<(string Path, Transform Bone)> bones)
         {
-            GameObject? prefab = ZNetScene.instance.GetPrefab(nview.GetZDO().GetPrefab());
+            GameObject? prefab = ZNetScene.instance.GetPrefab(prefabHash);
             if (prefab == null) return false;
             int compared = 0;
             foreach ((string path, Transform bone) in bones)

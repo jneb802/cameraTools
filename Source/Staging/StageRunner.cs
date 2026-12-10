@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using cameraTools.Replay;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace cameraTools.Staging
@@ -28,6 +29,7 @@ namespace cameraTools.Staging
         public static StageRunner? Instance { get; private set; }
 
         private readonly Dictionary<string, StagedActor> _actors = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, StagedFigure> _figures = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<StageAction> _pending = new();
         private readonly Dictionary<string, float> _finished = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<(float T, bool InScene, string Text)> _log = new();
@@ -48,6 +50,7 @@ namespace cameraTools.Staging
 
         public bool Running => _running;
         public IEnumerable<StagedActor> Actors => _actors.Values;
+        public IEnumerable<StagedFigure> Figures => _figures.Values.Where(f => f != null);
         public float SceneTime => Time.time - _start;
         public string? WaitingToRecord => _running && _recordAfter.Length > 0 ? $"{_recordName} records on '{_recordAfter}'" : null;
 
@@ -56,6 +59,18 @@ namespace cameraTools.Staging
             if (string.Equals(id, PlayerId, StringComparison.OrdinalIgnoreCase)) return Player.m_localPlayer;
             return Instance != null && Instance._actors.TryGetValue(id, out StagedActor actor) && actor != null ? actor.Character : null;
         }
+
+        public StagedFigure? FindFigure(string id) => _figures.TryGetValue(id, out StagedFigure figure) && figure != null ? figure : null;
+
+        /// <summary>Where a staged creature, the player or a fake player stands, or null when no actor has the id.</summary>
+        public static Vector3? ActorPosition(string id)
+        {
+            if (FindActorCharacter(id) is Character character) return character.transform.position;
+            return Instance?.FindFigure(id) is StagedFigure figure ? figure.Position : null;
+        }
+
+        /// <summary>Any staged actor by id: a fake player, a creature or the player.</summary>
+        public IStageActor AnyActor(string id) => FindFigure(id) is StagedFigure figure ? figure : Actor(id);
 
         public StagedActor Actor(string id)
         {
@@ -95,8 +110,8 @@ namespace cameraTools.Staging
             if (scene.Clear) cleared = ClearArea(centre, scene.ClearRadius, scene.ClearDrops);
             foreach (StageActorSpec spec in scene.Actors)
             {
-                StagedActor created = Create(spec);
-                if (created.Spawned) created.ZdoStrings[TakeKey] = scene.Take;
+                IStageActor created = Create(spec);
+                if (created is StagedActor { Spawned: true } spawned) spawned.ZdoStrings[TakeKey] = scene.Take;
             }
             // An actor placed before its opponent existed starts tracking now that every actor is placed.
             foreach (StagedActor placed in _actors.Values)
@@ -140,8 +155,8 @@ namespace cameraTools.Staging
             _running = true;
             _idleSince = null;
             string recordText = name.Length == 0 ? "" : _recordAfter.Length > 0 ? $", recording {name} on '{_recordAfter}'" : $", recording {name}";
-            Log(null, $"scene {scene.Name}: {_actors.Count} actors, {scene.Guides.Count} guides, {_pending.Count} actions, {cleared} creatures cleared{recordText}");
-            return $"ACCEPTED: scene {scene.Name} running with {_actors.Count} actors, {scene.Guides.Count} guides and {_pending.Count} actions{recordText}; poll ct_stage status until state=idle";
+            Log(null, $"scene {scene.Name}: {_actors.Count + _figures.Count} actors, {scene.Guides.Count} guides, {_pending.Count} actions, {cleared} creatures cleared{recordText}");
+            return $"ACCEPTED: scene {scene.Name} running with {_actors.Count + _figures.Count} actors, {scene.Guides.Count} guides and {_pending.Count} actions{recordText}; poll ct_stage status until state=idle";
         }
 
         /// <summary>
@@ -182,7 +197,7 @@ namespace cameraTools.Staging
             CheckRange();
             RunDue(now);
 
-            bool busy = _pending.Count > 0 || _recordAfter.Length > 0 || _actors.Values.Any(a => a != null && a.Busy);
+            bool busy = _pending.Count > 0 || _recordAfter.Length > 0 || _actors.Values.Any(a => a != null && a.Busy) || Figures.Any(f => f.Busy);
             if (busy) _idleSince = null;
             else _idleSince ??= now;
             bool ended = _scene?.End is float end ? now >= end : _idleSince is float idle && now >= idle + _tail;
@@ -222,7 +237,7 @@ namespace cameraTools.Staging
         /// &lt;actor&gt;.&lt;event&gt; and &lt;label&gt;.&lt;event&gt; for the actor's current or last labelled action,
         /// so actions waiting for either start.
         /// </summary>
-        public void Event(StagedActor actor, string name, string detail = "")
+        public void Event(IStageActor actor, string name, string detail = "")
         {
             float now = SceneTime;
             Log(actor, detail.Length > 0 ? $"{name} {detail}" : name, highlight: true);
@@ -246,6 +261,13 @@ namespace cameraTools.Staging
         {
             if (action.After.Length == 0) throw new ArgumentException("Only an action with after=<label> can wait");
             _finished.Remove(action.After);
+            _pending.Add(action);
+        }
+
+        /// <summary>Queues an action to start its 't' seconds from now (a command group's later members).</summary>
+        public void QueueTimed(StageAction action)
+        {
+            action.T = SceneTime + (action.T ?? 0f);
             _pending.Add(action);
         }
 
@@ -308,6 +330,14 @@ namespace cameraTools.Staging
             }
             try
             {
+                if (FindFigure(action.Actor) is StagedFigure figure)
+                {
+                    Log(figure, action.Describe().Substring(action.Actor.Length + 1), highlight: true);
+                    figure.Apply(action);
+                    return;
+                }
+                if (StageAction.FigureOnly.Contains(action.Do) || action.Loop.Length > 0)
+                    throw new InvalidOperationException($"only a fake player (prefab Player) can {action.Do}{(action.Loop.Length > 0 ? " with loop" : "")}");
                 StagedActor actor = Actor(action.Actor);
                 Log(actor, action.Describe().Substring(action.Actor.Length + 1), highlight: true);
                 switch (action.Do)
@@ -386,10 +416,19 @@ namespace cameraTools.Staging
             else Log(actor, "removed");
         }
 
+        public void ActorGone(StagedFigure figure)
+        {
+            if (!_figures.TryGetValue(figure.Id, out StagedFigure current) || current != figure) return;
+            _figures.Remove(figure.Id);
+            Log(figure, "removed");
+        }
+
         // ---- actors ----
 
-        public StagedActor Create(StageActorSpec spec)
+        public IStageActor Create(StageActorSpec spec)
         {
+            if (spec.IsFigure) return CreateFigure(spec);
+            if (FindFigure(spec.Id) is StagedFigure figure) Remove(figure);
             StagedActor actor;
             if (spec.IsPlayer)
             {
@@ -449,6 +488,20 @@ namespace cameraTools.Staging
             return actor;
         }
 
+        private StagedFigure CreateFigure(StageActorSpec spec)
+        {
+            if (Player.m_localPlayer == null) throw new InvalidOperationException("Load a world first");
+            if (spec.At == null) throw new ArgumentException($"Actor {spec.Id} needs 'at'");
+            if (_actors.TryGetValue(spec.Id, out StagedActor old) && old != null) Remove(old);
+            if (FindFigure(spec.Id) is StagedFigure previous) Remove(previous);
+            Vector3 at = spec.At.Ground();
+            StagedFigure figure = StagedFigure.Create(spec, at, SpecFacing(spec, at));
+            _figures[spec.Id] = figure;
+            _uids[spec.Id] = $"{StagedFigure.User}:{figure.Key}";
+            Log(figure, $"fake player at {spec.At} look {figure.Look}");
+            return figure;
+        }
+
         /// <summary>The direction an actor starts facing: toward a target, a compass heading, or a room's boss direction when it stands on the boss marker.</summary>
         private static Vector3? SpecFacing(StageActorSpec spec, Vector3 at)
         {
@@ -458,8 +511,15 @@ namespace cameraTools.Staging
             return null;
         }
 
-        public void Remove(StagedActor actor)
+        public void Remove(IStageActor any)
         {
+            if (any is StagedFigure figure)
+            {
+                _figures.Remove(figure.Id);
+                if (figure != null) figure.Discard();
+                return;
+            }
+            StagedActor actor = (StagedActor)any;
             _actors.Remove(actor.Id);
             if (actor.Spawned && actor.Character != null) DestroyCreature(actor.Character.gameObject);
             else
@@ -479,6 +539,12 @@ namespace cameraTools.Staging
                 count++;
             }
             _actors.Clear();
+            foreach (StagedFigure figure in Figures.ToList())
+            {
+                Remove(figure);
+                count++;
+            }
+            _figures.Clear();
             StageRoom.Clear();
             return count;
         }
@@ -584,9 +650,34 @@ namespace cameraTools.Staging
             if (humanoid.IsItemEquiped(found)) humanoid.UnequipItem(found, triggerEquipEffects: false);
         }
 
+        /// <summary>
+        /// Writes every fake player, its look, gear and what it is doing now (walk, sit, craft, emote) to a scene file that
+        /// does not clear the area, so <c>ct_stage run &lt;name&gt;</c> brings the same people back.
+        /// </summary>
+        public string SaveFigures(string name, bool replace)
+        {
+            List<StagedFigure> figures = Figures.ToList();
+            if (figures.Count == 0) throw new InvalidOperationException("There are no fake players to save");
+            string path = StageScene.FilePath(name);
+            if (File.Exists(path) && !replace) throw new InvalidOperationException($"{path} exists; add replace=true to write over it");
+            JArray actors = new();
+            JArray actions = new();
+            foreach (StagedFigure figure in figures)
+            {
+                (JObject actor, JObject? action) = figure.Save();
+                actors.Add(actor);
+                if (action != null) actions.Add(action);
+            }
+            JObject scene = new() { ["name"] = Path.GetFileNameWithoutExtension(path), ["clear"] = false, ["actors"] = actors, ["actions"] = actions };
+            StageScene.Parse(scene, name);
+            Directory.CreateDirectory(StageScene.Directory);
+            File.WriteAllText(path, scene.ToString(Newtonsoft.Json.Formatting.Indented));
+            return $"wrote {figures.Count} fake players and {actions.Count} behaviours to {path}";
+        }
+
         // ---- log and highlights ----
 
-        public void Log(StagedActor? actor, string text, bool highlight = false)
+        public void Log(IStageActor? actor, string text, bool highlight = false)
         {
             bool inScene = _running || _scene != null;
             string line = actor != null ? $"{actor.Id} {text}" : text;
@@ -643,7 +734,7 @@ namespace cameraTools.Staging
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
             string state = _running ? "running" : "idle";
-            return $"state={state} scene={_scene?.Name ?? "none"} t={(_running ? SceneTime : 0f).ToString("F2", ci)} pending={_pending.Count} actors={_actors.Count} recording={(_recording.Length > 0 ? _recording : "none")}";
+            return $"state={state} scene={_scene?.Name ?? "none"} t={(_running ? SceneTime : 0f).ToString("F2", ci)} pending={_pending.Count} actors={_actors.Count + _figures.Count} recording={(_recording.Length > 0 ? _recording : "none")}";
         }
     }
 }

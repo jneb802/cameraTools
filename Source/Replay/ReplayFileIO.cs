@@ -342,7 +342,7 @@ namespace cameraTools.Replay
             if (version >= 6) ReplayMediaIO.Read(r, replay, paths);
             if (version >= 7) SceneIO.Read(r, replay);
             if (version >= 9) ReplayEventIO.Read(r, replay);
-            if (version >= 10) CombatData.Read(r, replay);
+            if (version >= 10) CombatData.Read(r, replay, version);
             if (version >= 11) SceneIO.ReadStructures(r, replay);
         }
 

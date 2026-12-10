@@ -15,7 +15,7 @@ namespace cameraTools.Staging
     /// Player.SetControls with its PlayerController turned off, the same input path a person uses.
     /// An actor with an opponent tracks it between moves: it faces the opponent and keeps its distance.
     /// </summary>
-    internal sealed class StagedActor : MonoBehaviour
+    internal sealed class StagedActor : MonoBehaviour, IStageActor
     {
         private const float WalkArrive = 0.6f;
         private const float RunArrive = 1.1f;
@@ -34,7 +34,7 @@ namespace cameraTools.Staging
 
         private static readonly Dictionary<BaseAI, StagedActor> ByAI = new();
 
-        public string Id = "";
+        public string Id { get; set; } = "";
         public Character Character = null!;
         public BaseAI? AI;
         public bool IsPlayer;
@@ -62,7 +62,7 @@ namespace cameraTools.Staging
         /// <summary>The distance to keep from the opponent between moves; unset keeps the distance a move ends at.</summary>
         public float? Keep;
         /// <summary>The label of the last action begun: its events are also recorded as &lt;label&gt;.&lt;event&gt;.</summary>
-        public string EventLabel = "";
+        public string EventLabel { get; set; } = "";
         /// <summary>When the actor's last attack started, the item that made it and its animation trigger.</summary>
         public float WindupTime = -1f;
         public string WindupItem = "";

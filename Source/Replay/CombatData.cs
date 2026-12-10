@@ -52,6 +52,11 @@ namespace cameraTools.Replay
         public bool IsPlayer;
         public float Height;
         public float Radius;
+        /// <summary>A player's body (0 male, 1 female) and skin and hair colours (version 12 and later).</summary>
+        public bool HasLook;
+        public int Model;
+        public Vector3 SkinColor;
+        public Vector3 HairColor;
     }
 
     internal static class CombatData
@@ -120,6 +125,13 @@ namespace cameraTools.Replay
                 writer.Write(actor.Key.Item1); writer.Write(actor.Key.Item2);
                 writer.Write(actor.Value.Level); writer.Write(actor.Value.MaxHealth); writer.Write(actor.Value.Faction ?? "");
                 writer.Write(actor.Value.IsPlayer); writer.Write(actor.Value.Height); writer.Write(actor.Value.Radius);
+                writer.Write(actor.Value.HasLook);
+                if (actor.Value.HasLook)
+                {
+                    writer.Write(actor.Value.Model);
+                    ReplayMediaIO.Vector(writer, actor.Value.SkinColor);
+                    ReplayMediaIO.Vector(writer, actor.Value.HairColor);
+                }
             }
             writer.Write(replay.Hits.Count);
             foreach (HitEvent hit in replay.Hits)
@@ -148,7 +160,7 @@ namespace cameraTools.Replay
             }
         }
 
-        internal static void Read(BinaryReader reader, ReplayFile replay)
+        internal static void Read(BinaryReader reader, ReplayFile replay, int version)
         {
             replay.SampleRate = reader.ReadSingle();
             replay.Recorder = (reader.ReadInt64(), reader.ReadUInt32());
@@ -156,11 +168,19 @@ namespace cameraTools.Replay
             for (int index = 0; index < count; index++)
             {
                 (long, uint) key = (reader.ReadInt64(), reader.ReadUInt32());
-                replay.Actors[key] = new ActorInfo
+                ActorInfo info = new()
                 {
                     Level = reader.ReadInt32(), MaxHealth = reader.ReadSingle(), Faction = reader.ReadString(),
                     IsPlayer = reader.ReadBoolean(), Height = reader.ReadSingle(), Radius = reader.ReadSingle()
                 };
+                if (version >= 12 && reader.ReadBoolean())
+                {
+                    info.HasLook = true;
+                    info.Model = reader.ReadInt32();
+                    info.SkinColor = ReplayMediaIO.Vector(reader);
+                    info.HairColor = ReplayMediaIO.Vector(reader);
+                }
+                replay.Actors[key] = info;
             }
             count = ReplayMediaIO.Count(reader);
             for (int index = 0; index < count; index++)

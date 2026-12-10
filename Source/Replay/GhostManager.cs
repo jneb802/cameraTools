@@ -24,10 +24,15 @@ namespace cameraTools.Replay
         private readonly HashSet<(long, uint)> _worldGhostKeys = new HashSet<(long, uint)>();
         private readonly HashSet<int> _missing = new();
         private readonly ReplayInfo _info;
+        private readonly Dictionary<(long, uint), ActorInfo> _actors;
         /// <summary>Names of recorded characters and objects whose prefab is not loaded.</summary>
         public readonly SortedSet<string> MissingNames = new();
 
-        public GhostManager(ReplayInfo info) { _info = info; }
+        public GhostManager(ReplayFile replay)
+        {
+            _info = replay.Info;
+            _actors = replay.Actors;
+        }
 
         private class GhostInstance
         {
@@ -91,6 +96,12 @@ namespace cameraTools.Replay
 
             var animator = ghost.GetComponentInChildren<Animator>();
             var visEquipment = ghost.GetComponent<VisEquipment>();
+            if (visEquipment != null && _actors.TryGetValue((userID, objectID), out ActorInfo actor) && actor.HasLook)
+            {
+                visEquipment.SetModel(actor.Model);
+                visEquipment.SetSkinColor(actor.SkinColor);
+                visEquipment.SetHairColor(actor.HairColor);
+            }
             if (!_ghosts.TryGetValue(userID, out innerDict))
             {
                 innerDict = new Dictionary<uint, GhostInstance>();
