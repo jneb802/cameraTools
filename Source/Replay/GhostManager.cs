@@ -25,6 +25,7 @@ namespace cameraTools.Replay
         private readonly HashSet<int> _missing = new();
         private readonly ReplayInfo _info;
         private readonly Dictionary<(long, uint), ActorInfo> _actors;
+        private readonly Dictionary<(long, uint), string> _names;
         /// <summary>Names of recorded characters and objects whose prefab is not loaded.</summary>
         public readonly SortedSet<string> MissingNames = new();
 
@@ -32,6 +33,7 @@ namespace cameraTools.Replay
         {
             _info = replay.Info;
             _actors = replay.Actors;
+            _names = replay.ActorNames;
         }
 
         private class GhostInstance
@@ -93,6 +95,9 @@ namespace cameraTools.Replay
             }
 
             GameObject ghost = CreateVisual(prefab, position, rotation);
+            // A fake player is a copy of the player prefab: give it its own name, so hiding "Player" leaves it in the shot.
+            if (userID == Staging.StagedFigure.User)
+                ghost.name = Staging.StagedFigure.NamePrefix + (_names.TryGetValue((userID, objectID), out string name) ? name : objectID.ToString());
 
             var animator = ghost.GetComponentInChildren<Animator>();
             var visEquipment = ghost.GetComponent<VisEquipment>();

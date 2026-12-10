@@ -139,6 +139,11 @@ namespace cameraTools.Staging
         /// <summary>The user part of every fake player's replay key. No game peer has this id.</summary>
         public const long User = 0x63745F666967;
         public const string PrefabName = "Player";
+        /// <summary>
+        /// The name of every fake player's object, live and in replays: it does not start with "Player", so a shot or
+        /// ct_hide entry "Player" hides only real players, and "ct_fake_player" hides every fake player.
+        /// </summary>
+        public const string NamePrefix = "ct_fake_player_";
         private static readonly List<StagedFigure> All = new();
         private static uint _nextKey = 1;
 
@@ -219,7 +224,7 @@ namespace cameraTools.Staging
             Quaternion rotation = facing is Vector3 f && Flat(f) is Vector3 flat ? Quaternion.LookRotation(flat) : Quaternion.identity;
             at = Settle(at);
             GameObject body = GhostManager.CreateVisual(StageRunner.FindPrefab(PrefabName), at, rotation);
-            body.name = "ct_fake_player_" + spec.Id;
+            body.name = NamePrefix + spec.Id;
             StagedFigure figure = body.AddComponent<StagedFigure>();
             figure.Id = spec.Id;
             figure.Look = look;
