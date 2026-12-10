@@ -191,7 +191,9 @@ namespace cameraTools
                     Vector3 ahead = Spline(Points, Mathf.Min(1f, e + 0.04f), origin);
                     Vector3 travel = ahead - here;
                     float roll = 0f;
-                    // Bank into turns like a drone: roll follows how fast the heading turns, at most 20 degrees.
+                    // Bank into turns like a drone: roll follows how fast the heading turns, at most 20 degrees. Only level
+                    // flight banks: in a climb or a drop the heading of the small level part of the travel is noise, and a
+                    // straight rise would roll from side to side.
                     if (Points.Count > 2)
                     {
                         Vector3 incoming = here - Spline(Points, Mathf.Max(0f, e - 0.04f), origin);
@@ -199,8 +201,9 @@ namespace cameraTools
                         Vector2 after = new(travel.x, travel.z);
                         if (before.sqrMagnitude > 1e-6f && after.sqrMagnitude > 1e-6f)
                         {
+                            float level = Mathf.Min(before.magnitude / incoming.magnitude, after.magnitude / travel.magnitude);
                             float turn = Mathf.Atan2(before.y * after.x - before.x * after.y, Vector2.Dot(before, after));
-                            roll = Mathf.Clamp(-turn * Mathf.Rad2Deg * 2f, -20f, 20f);
+                            roll = Mathf.Clamp(-turn * Mathf.Rad2Deg * 2f, -20f, 20f) * Mathf.InverseLerp(0.3f, 0.8f, level);
                         }
                     }
                     Vector3 position = origin + here;
