@@ -29,6 +29,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- tools/ holds scripts for other programs (Unity Editor scripts), not plugin code. -->
+    <Compile Remove="tools/**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The move table from tools/move_table.py: clip and event timings per character, read by ct_stage parry. -->
     <EmbeddedResource Include="Data\moves\*.json" />
   </ItemGroup>
