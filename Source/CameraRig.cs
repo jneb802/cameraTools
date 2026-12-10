@@ -226,8 +226,9 @@ namespace cameraTools
 
         /// <summary>
         /// The camera part way through a blend from pose <paramref name="from"/> to pose <paramref name="to"/>: w is the share
-        /// of the blend done (0 to 1, eased in and out here). The position moves in a straight line; the aim turns between the
-        /// two look directions, so the view never swings through a look point that lies between the two cameras.
+        /// of the blend done (0 to 1, eased in and out here). The position moves in a straight line. The aim turns by heading
+        /// (the short way round) and by pitch on their own: a turn along the arc between two look directions passes near
+        /// straight down when the two headings are far apart, and the picture then spins round its centre.
         /// </summary>
         public static (Vector3 Position, Vector3 Look, float Roll) Mix((Vector3 Position, Vector3 Look, float Roll) from, (Vector3 Position, Vector3 Look, float Roll) to, float w)
         {
@@ -235,8 +236,18 @@ namespace cameraTools
             Vector3 position = Vector3.Lerp(from.Position, to.Position, e);
             Vector3 fromLook = from.Look - from.Position, toLook = to.Look - to.Position;
             if (fromLook.sqrMagnitude < 1e-6f || toLook.sqrMagnitude < 1e-6f) return (position, Vector3.Lerp(from.Look, to.Look, e), Mathf.Lerp(from.Roll, to.Roll, e));
-            Vector3 look = Vector3.Slerp(fromLook.normalized, toLook.normalized, e) * Mathf.Lerp(fromLook.magnitude, toLook.magnitude, e);
+            (float fromYaw, float fromPitch) = Aim(fromLook);
+            (float toYaw, float toPitch) = Aim(toLook);
+            Quaternion aim = Quaternion.Euler(-Mathf.Lerp(fromPitch, toPitch, e), fromYaw + Mathf.DeltaAngle(fromYaw, toYaw) * e, 0f);
+            Vector3 look = aim * Vector3.forward * Mathf.Lerp(fromLook.magnitude, toLook.magnitude, e);
             return (position, position + look, Mathf.Lerp(from.Roll, to.Roll, e));
+        }
+
+        /// <summary>Heading (degrees clockwise from +z) and pitch (degrees up from level) of a look direction.</summary>
+        private static (float Yaw, float Pitch) Aim(Vector3 direction)
+        {
+            Vector3 d = direction.normalized;
+            return (Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg, Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg);
         }
 
         /// <summary>A Catmull-Rom curve through every point, u from 0 (first point) to 1 (last point).</summary>
