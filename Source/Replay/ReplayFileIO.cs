@@ -161,6 +161,7 @@ namespace cameraTools.Replay
                 ReadBody(legacyReader, legacyVersion, old);
                 old.Info.Duration = old.Duration;
                 old.SourcePath = path;
+                ProjectilePaths.Smooth(old);
                 return old;
             }
             ReplayFile replay = new ReplayFile();
@@ -170,6 +171,7 @@ namespace cameraTools.Replay
             using BinaryReader reader = new BinaryReader(compressed, Encoding.UTF8);
             ReadBody(reader, version, replay);
             replay.SourcePath = path;
+            ProjectilePaths.Smooth(replay);
             return replay;
         }
 
