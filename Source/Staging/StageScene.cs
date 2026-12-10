@@ -189,12 +189,12 @@ namespace cameraTools.Staging
         public static readonly string[] Kinds =
         {
             "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
-            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote"
+            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "anim"
         };
         /// <summary>What a fake player can do.</summary>
-        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "equip", "unequip", "sheathe", "draw" };
+        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "anim", "equip", "unequip", "sheathe", "draw" };
         /// <summary>What only a fake player can do.</summary>
-        public static readonly string[] FigureOnly = { "sit", "craft", "emote" };
+        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "anim" };
         /// <summary>Moves that set the feet relative to the opponent.</summary>
         public static readonly string[] Footwork = { "step", "backstep", "strafe", "circle" };
 
@@ -258,6 +258,14 @@ namespace cameraTools.Staging
         /// <summary>A fake player's walk that repeats (circle: back to the first point; back: turn round at each end), or an emote
         /// that plays again each time it ends (on).</summary>
         public string Loop = "";
+        /// <summary>anim: an outside clip (ct_anim), placed by its fit in animations/fits.json.</summary>
+        public string Clip = "";
+        /// <summary>anim: the clip's play speed.</summary>
+        public float Speed = 1f;
+        /// <summary>anim: the fade in seconds; a clip that touches a seat or a wall starts at once.</summary>
+        public float? Fade;
+        /// <summary>anim: move the actor by the clip's own root motion (a walk clip).</summary>
+        public bool Root;
         /// <summary>The action as written in the scene file or the command.</summary>
         public JObject Json = new();
 
@@ -303,6 +311,10 @@ namespace cameraTools.Staging
                 Against = StageActorSpec.Text(json, "against") ?? "",
                 Value = json.Value<float?>("value"),
                 Emote = (StageActorSpec.Text(json, "emote") ?? "").ToLowerInvariant(),
+                Clip = StageActorSpec.Text(json, "clip") ?? "",
+                Speed = json.Value<float?>("speed") ?? 1f,
+                Fade = json.Value<float?>("fade"),
+                Root = json.Value<bool?>("root") ?? false,
                 Loop = json["loop"] is JToken loop && loop.Type == JTokenType.Boolean ? (loop.Value<bool>() ? "on" : "") : (StageActorSpec.Text(json, "loop") ?? "").ToLowerInvariant(),
                 Json = (JObject)json.DeepClone()
             };
@@ -356,6 +368,10 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"{action.Name}: metres is above 0 and at most 20");
             if (action.Do == "emote" && !FigureEmotes.Names.Contains(action.Emote))
                 throw new ArgumentException($"{action.Name}: emote is one of {string.Join(", ", FigureEmotes.Names)}, not '{action.Emote}'");
+            if (action.Do == "anim" && action.Clip.Length == 0)
+                throw new ArgumentException($"{action.Name}: anim needs clip=<clip name> (ct_anim list)");
+            if (action.Do == "anim" && (action.Speed <= 0f || action.Speed > 10f))
+                throw new ArgumentException($"{action.Name}: speed is above 0 and at most 10");
             if (action.Do == "walk" && action.Loop == "on") action.Loop = "circle";
             if (action.Loop.Length > 0 && !(action.Do == "walk" && action.Loop is "circle" or "back") && !(action.Do == "emote" && action.Loop == "on"))
                 throw new ArgumentException($"{action.Name}: loop is circle or back on a walk, or true on an emote");
@@ -446,8 +462,9 @@ namespace cameraTools.Staging
             if (Until.Length > 0) parts.Add("until " + Until);
             if (Value is float health) parts.Add(health.ToString("F0", CultureInfo.InvariantCulture));
             if (Emote.Length > 0) parts.Add(Emote);
+            if (Clip.Length > 0) parts.Add(Clip);
             if (Loop.Length > 0) parts.Add("loop " + Loop);
-            if ((Do == "sit" || Do == "craft") && At != null) parts.Add("near " + At);
+            if ((Do == "sit" || Do == "craft" || Do == "anim") && At != null) parts.Add("near " + At);
             return string.Join(" ", parts);
         }
     }
