@@ -19,11 +19,11 @@ namespace cameraTools
 
         // Live rigs (ct_rig): each runs for its seconds from its start, timed from when the run began.
         private readonly List<RigSpec> _rigs = new();
-        private TrailFollower? _trail;
         private float _rigClock;
         private int _rigIndex = -1;
-        private Vector3 _rigStartPosition;
-        private float _rigStartYaw;
+        private LiveRun? _run;
+        /// <summary>The rig before the current one, still moving while the current rig blends in from it.</summary>
+        private LiveRun? _blendFrom;
 
         // ct_rig trace: one row per rendered frame with the subject and the final camera, to measure shake.
         private StreamWriter? _trace;
@@ -111,22 +111,58 @@ namespace cameraTools
             RigSpec rig = _rigs[index];
             float end = rig.Seconds is float seconds ? rig.At + seconds : index + 1 < _rigs.Count ? _rigs[index + 1].At : rig.At + 10f;
             if (_rigClock > end && index == _rigs.Count - 1) { StopRig(); return; }
-            (Vector3 subject, float yaw, float height) = LiveSubject(rig);
-            if (index != _rigIndex)
+            if (index != _rigIndex || _run == null)
             {
                 _rigIndex = index;
-                _rigStartPosition = subject;
-                _rigStartYaw = yaw;
-                _trail = rig.Kind == "trail" ? new TrailFollower(rig) : null;
+                _blendFrom = rig.Blend > 0f ? _run : null;
+                _run = new LiveRun(rig, end);
             }
-            Vector3 position, look;
-            float roll = 0f;
-            if (_trail != null) (position, look) = _trail.Step(Time.deltaTime, subject, yaw, height);
-            else (position, look, roll) = rig.Pose((_rigClock - rig.At) / (end - rig.At), subject, height, _rigStartPosition, _rigStartYaw, yaw);
-            if (rig.Fov is float fov) camera.m_fov = fov;
+            (Vector3 position, Vector3 look, float roll) = _run.Pose(_rigClock, Time.deltaTime);
+            float? fov = rig.Fov;
+            if (_blendFrom != null && _rigClock < rig.At + rig.Blend)
+            {
+                float w = (_rigClock - rig.At) / rig.Blend;
+                (position, look, roll) = RigSpec.Mix(_blendFrom.Pose(_rigClock, Time.deltaTime), (position, look, roll), w);
+                if (_blendFrom.Rig.Fov is float from && fov is float to) fov = Mathf.Lerp(from, to, w);
+                else fov ??= _blendFrom.Rig.Fov;
+            }
+            else _blendFrom = null;
+            if (fov is float value) camera.m_fov = value;
             Vector3 direction = look - position;
             Quaternion rotation = Quaternion.LookRotation(direction.sqrMagnitude > 1e-4f ? direction.normalized : camera.transform.forward, Vector3.up) * Quaternion.Euler(0f, 0f, roll);
             ApplyFreeFlyTransform(camera, position, rotation);
+        }
+
+        /// <summary>One live rig from its start: the subject's place and facing when it started, and the trail state.</summary>
+        private sealed class LiveRun
+        {
+            private readonly Vector3 _startPosition;
+            private readonly float _startYaw;
+            private readonly TrailFollower? _trail;
+            private (Vector3 Position, Vector3 Look, float Roll) _last;
+            public readonly RigSpec Rig;
+            public readonly float End;
+
+            public LiveRun(RigSpec rig, float end)
+            {
+                Rig = rig;
+                End = end;
+                (_startPosition, _startYaw, _) = LiveSubject(rig);
+                _trail = rig.Kind == "trail" ? new TrailFollower(rig) : null;
+            }
+
+            /// <summary>The camera at live clock time <paramref name="clock"/>, held where it ended after <see cref="End"/>.</summary>
+            public (Vector3 Position, Vector3 Look, float Roll) Pose(float clock, float dt)
+            {
+                if (clock > End) return _last;
+                (Vector3 subject, float yaw, float height) = LiveSubject(Rig);
+                if (_trail != null)
+                {
+                    (Vector3 position, Vector3 look) = _trail.Step(dt, subject, yaw, height);
+                    return _last = (position, look, 0f);
+                }
+                return _last = Rig.Pose((clock - Rig.At) / (End - Rig.At), subject, height, _startPosition, _startYaw, yaw);
+            }
         }
 
         /// <summary>The live subject of a rig: "player", a ct_stage actor id or a point.</summary>
@@ -158,6 +194,7 @@ namespace cameraTools
             if (_instance == null) throw new InvalidOperationException("CreativeZoneCameraController is not ready.");
             List<RigSpec> list = rigs.OrderBy(r => r.At).ToList();
             if (list.Count == 0) throw new ArgumentException("No rigs to run");
+            if (list[0].Blend > 0f) throw new ArgumentException($"Rig {list[0].Kind} at {list[0].At} blends, but no rig comes before it");
             foreach (RigSpec rig in list) LiveSubject(rig);
             PathPlayer.Stop();
             SetFreeFly(true);
@@ -165,6 +202,8 @@ namespace cameraTools
             _instance._rigs.AddRange(list);
             _instance._rigClock = 0f;
             _instance._rigIndex = -1;
+            _instance._run = null;
+            _instance._blendFrom = null;
         }
 
         public static void StopRig()
@@ -172,6 +211,8 @@ namespace cameraTools
             if (_instance == null) return;
             _instance._rigs.Clear();
             _instance._rigIndex = -1;
+            _instance._run = null;
+            _instance._blendFrom = null;
         }
 
         public static string RigStatus()

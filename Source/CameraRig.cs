@@ -49,6 +49,11 @@ namespace cameraTools
         public float Weaves = 2f;
         /// <summary>The rig starts where the one before it ended on purpose (a jump cut). Without it a jump is refused.</summary>
         public bool Cut;
+        /// <summary>
+        /// Seconds over which the camera moves from the rig before to this one, from <see cref="At"/>. The rig before keeps
+        /// moving during the blend when its seconds reach into it, so a fly-in can hand over to a follow without a stop.
+        /// </summary>
+        public float Blend;
 
         public static RigSpec Parse(JObject json)
         {
@@ -61,6 +66,7 @@ namespace cameraTools
                 Fov = json.Value<float?>("fov"),
                 Ease = (string?)json["ease"] ?? "ease",
                 Cut = json.Value<bool?>("cut") ?? false,
+                Blend = json.Value<float?>("blend") ?? 0f,
                 WorldFrame = string.Equals((string?)json["frame"], "world", StringComparison.OrdinalIgnoreCase),
                 LookAlongPath = string.Equals((string?)json["look"], "path", StringComparison.OrdinalIgnoreCase)
             };
@@ -142,6 +148,9 @@ namespace cameraTools
             if (Kind == "static" && Position == null && Distance <= 0f) throw new ArgumentException("A static rig needs a position or a distance");
             if (Kind == "trail" && TargetPoint != null) throw new ArgumentException("A trail rig follows an actor, not a point");
             if (Lag < 0.05f || Lag > 10f) throw new ArgumentException($"lag {Lag} must be from 0.05 to 10 seconds");
+            if (Blend < 0f || Blend > 30f) throw new ArgumentException($"blend {Blend} must be from 0 to 30 seconds");
+            if (Blend > 0f && Cut) throw new ArgumentException($"Rig {Kind} at {At} has blend and cut; a blend joins two rigs, a cut jumps");
+            if (Blend > 0f && Seconds is float length && Blend > length) throw new ArgumentException($"Rig {Kind} at {At} blends for {Blend} s, longer than its {length} s");
             CreativeZoneCameraController.ParseEase(Ease);
         }
 
@@ -182,7 +191,9 @@ namespace cameraTools
                     Vector3 ahead = Spline(Points, Mathf.Min(1f, e + 0.04f), origin);
                     Vector3 travel = ahead - here;
                     float roll = 0f;
-                    // Bank into turns like a drone: roll follows how fast the heading turns, at most 20 degrees.
+                    // Bank into turns like a drone: roll follows how fast the heading turns, at most 20 degrees. Only level
+                    // flight banks: in a climb or a drop the heading of the small level part of the travel is noise, and a
+                    // straight rise would roll from side to side.
                     if (Points.Count > 2)
                     {
                         Vector3 incoming = here - Spline(Points, Mathf.Max(0f, e - 0.04f), origin);
@@ -190,8 +201,9 @@ namespace cameraTools
                         Vector2 after = new(travel.x, travel.z);
                         if (before.sqrMagnitude > 1e-6f && after.sqrMagnitude > 1e-6f)
                         {
+                            float level = Mathf.Min(before.magnitude / incoming.magnitude, after.magnitude / travel.magnitude);
                             float turn = Mathf.Atan2(before.y * after.x - before.x * after.y, Vector2.Dot(before, after));
-                            roll = Mathf.Clamp(-turn * Mathf.Rad2Deg * 2f, -20f, 20f);
+                            roll = Mathf.Clamp(-turn * Mathf.Rad2Deg * 2f, -20f, 20f) * Mathf.InverseLerp(0.3f, 0.8f, level);
                         }
                     }
                     Vector3 position = origin + here;
@@ -215,6 +227,32 @@ namespace cameraTools
             throw new ArgumentException($"Rig '{Kind}' is unknown");
         }
 
+        /// <summary>
+        /// The camera part way through a blend from pose <paramref name="from"/> to pose <paramref name="to"/>: w is the share
+        /// of the blend done (0 to 1, eased in and out here). The position moves in a straight line. The aim turns by heading
+        /// (the short way round) and by pitch on their own: a turn along the arc between two look directions passes near
+        /// straight down when the two headings are far apart, and the picture then spins round its centre.
+        /// </summary>
+        public static (Vector3 Position, Vector3 Look, float Roll) Mix((Vector3 Position, Vector3 Look, float Roll) from, (Vector3 Position, Vector3 Look, float Roll) to, float w)
+        {
+            float e = CreativeZoneCameraController.ApplyEasePublic(Mathf.Clamp01(w), CreativeZoneCameraController.MoveEase.EaseInOut);
+            Vector3 position = Vector3.Lerp(from.Position, to.Position, e);
+            Vector3 fromLook = from.Look - from.Position, toLook = to.Look - to.Position;
+            if (fromLook.sqrMagnitude < 1e-6f || toLook.sqrMagnitude < 1e-6f) return (position, Vector3.Lerp(from.Look, to.Look, e), Mathf.Lerp(from.Roll, to.Roll, e));
+            (float fromYaw, float fromPitch) = Aim(fromLook);
+            (float toYaw, float toPitch) = Aim(toLook);
+            Quaternion aim = Quaternion.Euler(-Mathf.Lerp(fromPitch, toPitch, e), fromYaw + Mathf.DeltaAngle(fromYaw, toYaw) * e, 0f);
+            Vector3 look = aim * Vector3.forward * Mathf.Lerp(fromLook.magnitude, toLook.magnitude, e);
+            return (position, position + look, Mathf.Lerp(from.Roll, to.Roll, e));
+        }
+
+        /// <summary>Heading (degrees clockwise from +z) and pitch (degrees up from level) of a look direction.</summary>
+        private static (float Yaw, float Pitch) Aim(Vector3 direction)
+        {
+            Vector3 d = direction.normalized;
+            return (Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg, Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg);
+        }
+
         /// <summary>A Catmull-Rom curve through every point, u from 0 (first point) to 1 (last point).</summary>
         private static Vector3 Spline(List<Vector3> points, float u, Vector3 origin)
         {
@@ -228,7 +266,7 @@ namespace cameraTools
             return 0.5f * (2f * p1 + (-p0 + p2) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2 + (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
         }
 
-        public string Describe() => $"rig={Kind} at={At.ToString("F2", CultureInfo.InvariantCulture)} seconds={(Seconds?.ToString("F2", CultureInfo.InvariantCulture) ?? "auto")} target={(TargetPoint is Vector3 p ? $"{p.x:F1},{p.y:F1},{p.z:F1}" : Target)}";
+        public string Describe() => $"rig={Kind} at={At.ToString("F2", CultureInfo.InvariantCulture)} seconds={(Seconds?.ToString("F2", CultureInfo.InvariantCulture) ?? "auto")}{(Blend > 0f ? $" blend={Blend.ToString("F2", CultureInfo.InvariantCulture)}" : "")} target={(TargetPoint is Vector3 p ? $"{p.x:F1},{p.y:F1},{p.z:F1}" : Target)}";
     }
 
     /// <summary>
