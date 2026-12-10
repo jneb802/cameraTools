@@ -112,6 +112,19 @@ namespace cameraTools.Replay
                 FireState.Set(fire, evt.State != 1, false);
             }
 
+            // A door the recording opened or closed starts the way it was before its first change: shut when that change
+            // opens it, open when it shuts it. The live door can be in either state after the take.
+            var firstDoor = new HashSet<ZDOID>();
+            foreach (var evt in _events)
+            {
+                var zdoid = new ZDOID(evt.ZdoUserID, evt.ZdoID);
+                if (evt.Type != WorldEventType.StateChanged || !firstDoor.Add(zdoid)) continue;
+                if (!_zdoidLookup.TryGetValue(zdoid, out var nview) || nview == null || !nview || nview.GetComponent<Door>() == null) continue;
+                SaveOriginal(zdoid, nview);
+                ApplyVisualState(nview.gameObject, _overriddenObjects[zdoid].HealthFraction, evt.State != 0 ? 0 : 1);
+                SnapDoor(nview.gameObject);
+            }
+
             // Spawn ghosts for destroyed category at their first event state
             foreach (var evt in _events)
             {
@@ -259,29 +272,34 @@ namespace cameraTools.Replay
                     }
                     else if (_zdoidLookup.TryGetValue(zdoid, out var nview) && nview != null && nview)
                     {
-                        // Override real object — cache original state on first override
-                        if (!_overriddenObjects.ContainsKey(zdoid))
-                        {
-                            var zdo = nview.GetZDO();
-                            var wnt = nview.GetComponent<WearNTear>();
-                            float origHealth = 1f;
-                            if (wnt != null && zdo != null && wnt.m_health > 0f)
-                                origHealth = Mathf.Clamp01(zdo.GetFloat(ZDOVars.s_health, wnt.m_health) / wnt.m_health);
-
-                            int origState = zdo != null ? zdo.GetInt(ZDOVars.s_state, 0) : 0;
-
-                            _overriddenObjects[zdoid] = new OriginalState
-                            {
-                                HealthFraction = origHealth,
-                                State = origState
-                            };
-                        }
-
+                        SaveOriginal(zdoid, nview);
                         ApplyVisualState(nview.gameObject, evt.HealthFraction, evt.State);
+                        // While seeking a door jumps to its new state instead of swinging.
+                        if (_seeking) SnapDoor(nview.gameObject);
                     }
                     break;
                 }
             }
+        }
+
+        /// <summary>Caches a real object's health and state before the replay first overrides them, for RestoreAll.</summary>
+        private void SaveOriginal(ZDOID zdoid, ZNetView nview)
+        {
+            if (_overriddenObjects.ContainsKey(zdoid)) return;
+            var zdo = nview.GetZDO();
+            var wnt = nview.GetComponent<WearNTear>();
+            float origHealth = 1f;
+            if (wnt != null && zdo != null && wnt.m_health > 0f)
+                origHealth = Mathf.Clamp01(zdo.GetFloat(ZDOVars.s_health, wnt.m_health) / wnt.m_health);
+            _overriddenObjects[zdoid] = new OriginalState { HealthFraction = origHealth, State = zdo != null ? zdo.GetInt(ZDOVars.s_state, 0) : 0 };
+        }
+
+        /// <summary>Moves a door's animation to the end of its swing at once.</summary>
+        private static void SnapDoor(GameObject go)
+        {
+            if (go.GetComponent<Door>() == null) return;
+            var animator = go.GetComponentInChildren<Animator>();
+            if (animator != null) animator.Update(10f);
         }
 
         private static void ApplyVisualState(GameObject go, float healthFraction, int state)

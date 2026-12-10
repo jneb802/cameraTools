@@ -189,12 +189,12 @@ namespace cameraTools.Staging
         public static readonly string[] Kinds =
         {
             "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
-            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "work"
+            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "open", "work"
         };
         /// <summary>What a fake player can do.</summary>
-        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "work", "equip", "unequip", "sheathe", "draw" };
+        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "open", "work", "equip", "unequip", "sheathe", "draw" };
         /// <summary>What only a fake player can do.</summary>
-        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "light", "work" };
+        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "light", "open", "work" };
         /// <summary>Moves that set the feet relative to the opponent.</summary>
         public static readonly string[] Footwork = { "step", "backstep", "strafe", "circle" };
 
@@ -451,7 +451,7 @@ namespace cameraTools.Staging
             if (Value is float health) parts.Add(health.ToString("F0", CultureInfo.InvariantCulture));
             if (Emote.Length > 0) parts.Add(Emote);
             if (Loop.Length > 0) parts.Add("loop " + Loop);
-            if (Do is "sit" or "craft" or "light" && At != null) parts.Add("near " + At);
+            if (Do is "sit" or "craft" or "light" or "open" && At != null) parts.Add("near " + At);
             return string.Join(" ", parts);
         }
     }

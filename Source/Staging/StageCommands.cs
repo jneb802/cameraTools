@@ -30,6 +30,8 @@ namespace cameraTools.Staging
             "    at a workbench, forge or other hammering station it holds a Hammer unless item= says otherwise), emote emote=<name> [loop=true],",
             "  light [at=<near point>] [count=2] [gap=1.1] (the nearest fire within 5 m; from within 3.5 m it steps up to the fire's edge, reaches in count times, then the fire lights;",
             "    a scene puts that fire out when it starts, so it is dark until lit; replays and renders show the change),",
+            "  open [at=<near point>] (the nearest door within 2.5 m, both leaves of a double gate: from within 2.5 m it faces it and it opens away from it half a second later; the action ends as it opens,",
+            "    so a walk out can follow with after=; a scene closes that door when it starts; replays and renders show the door move),",
             "  work [item=<tool>] [points=..] [count=3] [gap=1.4] [toward=..] [loop=back|circle] (swings the right hand's tool, such as Hoe, Cultivator, Hammer,",
             "    PickaxeIron or AxeBronze, with its own use animation: in place, or count swings at each point before it walks to the next),",
             "  equip|unequip item=<name>, sheathe, draw. Emotes: " + string.Join(", ", FigureEmotes.Names) + ".",
