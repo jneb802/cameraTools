@@ -196,9 +196,12 @@ namespace cameraTools.Staging
                         // A group's later members wait their stagger: they are queued on the scene clock like timed scene actions.
                         if (action.After.Length > 0 || action.T is > 0f)
                         {
+                            // QueueTimed turns T into scene time, so read the wait first.
+                            float wait = action.After.Length > 0 ? 0f : action.T ?? 0f;
+                            string text = $"queued {action.Describe()}{(action.After.Length > 0 ? $" after '{action.After}'" : "")}{(action.Delay > 0f ? $" + {action.Delay.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}{(wait > 0f ? $" in {wait.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}";
                             if (action.After.Length > 0) Runner.Queue(action);
                             else Runner.QueueTimed(action);
-                            lines.Add($"queued {action.Describe()}{(action.After.Length > 0 ? $" after '{action.After}'" : "")}{(action.Delay > 0f ? $" + {action.Delay.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}{(action.T is float t && t > 0f ? $" in {t.ToString("F1", CultureInfo.InvariantCulture)} s" : "")}");
+                            lines.Add(text);
                             continue;
                         }
                         Runner.Apply(action);

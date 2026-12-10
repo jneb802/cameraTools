@@ -240,6 +240,9 @@ namespace cameraTools.Staging
                 figure._animator.applyRootMotion = false;
                 figure._animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 figure._animator.SetBool(OnGround, true);
+                // The player prefab's rigidbody interpolates: each frame it pulls the transform back toward its last
+                // physics position, so a walk set through the transform moves at about half speed.
+                foreach (Rigidbody rigidbody in body.GetComponentsInChildren<Rigidbody>(true)) rigidbody.interpolation = RigidbodyInterpolation.None;
                 look.Apply(figure._vis);
                 figure._sheathed = spec.Sheathed;
                 foreach (string item in spec.Gear) figure.Wear(item);
@@ -792,9 +795,10 @@ namespace cameraTools.Staging
             actor["prefab"] = PrefabName;
             actor["look"] = Look.ToJson();
             actor["gear"] = new JArray(Gear().Cast<object>().ToArray());
-            if (Behaviour == null || Mode == FigureMode.Hold)
+            if (Behaviour == null || Mode is FigureMode.Hold or FigureMode.Face or FigureMode.Emote)
             {
-                // Standing: start where it stands now, facing the same way.
+                // Standing in place: start where it stands now, facing the same way. A walk starts on its route and a
+                // seat or station user walks to its seat or station, so those keep their spawn place.
                 Vector3 p = Position;
                 actor["at"] = new JArray(Math.Round(p.x, 2), Math.Round(p.y, 2), Math.Round(p.z, 2));
                 Vector3 f = transform.forward;
@@ -805,6 +809,7 @@ namespace cameraTools.Staging
             {
                 action["actor"] = Id;
                 action.Remove("actors");
+                action.Remove("stagger");
                 action.Remove("after");
                 action.Remove("delay");
                 action["t"] = 0;
