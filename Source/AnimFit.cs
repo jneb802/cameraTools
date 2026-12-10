@@ -78,7 +78,7 @@ namespace cameraTools
                 if (!Keys.Contains(key)) throw new ArgumentException($"A fit key is one of {string.Join(", ", Keys)}, not '{pair.Key}'");
                 if (key == "contact") json[key] = pair.Value.ToLowerInvariant();
                 else if (key == "feet") json[key] = CommandText.Switch(pair.Value, true);
-                else json[key] = CommandText.Number(pair.Value, -2f, 2f, key);
+                else json[key] = key == "foot_reach" ? CommandText.Number(pair.Value, 0f, 1f, key) : CommandText.Number(pair.Value, -2f, 2f, key);
             }
             ClipFit fit = Parse(json);
             old?.Remove();
@@ -197,10 +197,12 @@ namespace cameraTools
         /// <summary>
         /// The current pose against the world, in metres (below 0 is inside): each sole's height above the ground, the gap
         /// from the back (above the hips) and from each foot to the solid surface behind the body, and from the underside
-        /// of the hips to the seat under them. A fit can be checked with numbers before a picture is taken.
+        /// of the hips to the seat under them. A fit can be checked with numbers before a picture is taken. For a fitted
+        /// clip only the numbers of its contact are given (a bench is not a wall; a floor is not a seat).
         /// </summary>
-        public static string Check(Transform root, Animator animator)
+        public static string Check(Transform root, Animator animator, string? contact)
         {
+            bool walls = contact is null or "wall", seats = contact is null or "seat";
             Pose pose = Pose.Read(animator);
             Vector3 back = -root.forward;
             List<string> parts = new();
@@ -210,12 +212,12 @@ namespace cameraTools
                 if (pose.FootVertices[i].Count == 0) continue;
                 Vector3 sole = pose.FootVertices[i].OrderBy(v => v.y).First();
                 parts.Add(Ground(sole, sole.y + 0.5f) is float g ? Text("{0}_above_ground={1:F3}", names[i], sole.y - g) : names[i] + "_above_ground=none");
-                if (WallGap(pose.FootVertices[i], back) is float footGap) parts.Add(Text("{0}_wall_gap={1:F3}", names[i], footGap));
+                if (walls && WallGap(pose.FootVertices[i], back) is float footGap) parts.Add(Text("{0}_wall_gap={1:F3}", names[i], footGap));
             }
-            parts.Add(WallGap(pose.All.Where(v => v.y > pose.Hips.y), back) is float backGap ? Text("back_wall_gap={0:F3}", backGap) : "back_wall_gap=none");
+            if (walls) parts.Add(WallGap(pose.All.Where(v => v.y > pose.Hips.y), back) is float backGap ? Text("back_wall_gap={0:F3}", backGap) : "back_wall_gap=none");
             float under = pose.Body.Where(v => v.y <= pose.Hips.y && v.y >= pose.Hips.y - 0.4f && new Vector2(v.x - pose.Hips.x, v.z - pose.Hips.z).magnitude <= 0.25f)
                 .Select(v => v.y).DefaultIfEmpty(float.NaN).Min();
-            if (!float.IsNaN(under) && Physics.Raycast(pose.Hips, Vector3.down, out RaycastHit seat, 1.5f, SolidMask, QueryTriggerInteraction.Ignore))
+            if (seats && !float.IsNaN(under) && Physics.Raycast(pose.Hips, Vector3.down, out RaycastHit seat, 1.5f, SolidMask, QueryTriggerInteraction.Ignore))
                 parts.Add(Text("seat_gap={0:F3} seat={1}", under - seat.point.y, Name(seat.collider)));
             return string.Join(" ", parts);
         }

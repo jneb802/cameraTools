@@ -729,6 +729,7 @@ namespace cameraTools.Staging
                     {
                         StandUp();
                         ReleaseChair();
+                        Behaviour = null;
                         Mode = FigureMode.Hold;
                     }
                     break;

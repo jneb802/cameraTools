@@ -25,7 +25,7 @@ namespace cameraTools
             "ct_anim stop [target] [fade=0.3] - give the character back to its own animations. ct_anim status - what plays where.",
             "ct_anim fit <clip> [contact=seat|wall|none] [forward=m] [side=m] [sink=m] [gap=m] [feet=on|off] [foot_reach=m] - show or change how the clip touches the world (animations/fits.json).",
             "  A fitted clip plays on a fake player with ct_stage do <id> anim clip=<clip> [at=<near point>] [facing=deg]: seat sits on the nearest free chair or bench's sit point, wall leans on the wall behind, and the feet stay on the ground.",
-            "ct_anim check [target] - the posed body against the world now: each sole's height above the ground, the gap to the wall behind and to the seat under the hips (metres; below 0 is inside)."
+            "ct_anim check [target] - the posed body against the world now: each sole's height above the ground, the gap to the wall behind (wall clips) and to the seat under the hips (seat clips) (metres; below 0 is inside)."
         };
 
         private static readonly Dictionary<string, AnimationClip> Clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
@@ -60,7 +60,7 @@ namespace cameraTools
                 {
                     string target = args.Length > 2 && !args[2].Contains("=") ? args[2] : Get(keys, "target", "player");
                     Animator animator = Target(target);
-                    return $"check {animator.transform.root.name}: " + AnimFitter.Check(animator.transform.root, animator);
+                    return $"check {animator.transform.root.name}: " + AnimFitter.Check(animator.transform.root, animator, animator.GetComponent<CustomAnimation>()?.Fit?.Contact);
                 }
                 case "list":
                     return Clips.Count == 0 ? "clips=0" : $"clips={Clips.Count} " + string.Join(" ", Clips.Values.Select(c =>
