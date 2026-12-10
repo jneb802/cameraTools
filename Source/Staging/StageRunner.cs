@@ -118,6 +118,12 @@ namespace cameraTools.Staging
                 if (placed != null && placed.Opponent.Length > 0 && placed.Mode == StageMode.Hold) placed.Hold(placed.Character.transform.forward);
             _props.Clear();
             foreach (StagePropSpec prop in scene.Props) _props[prop.Id] = SpawnProp(prop, scene.Take);
+            // A fire that an actor lights in this scene is dark until then.
+            foreach (StageAction light in scene.Actions.Where(a => a.Do == "light"))
+            {
+                try { (FindFigure(light.Actor) ?? throw new InvalidOperationException($"{light.Actor} is not a fake player")).PutOutFire(light); }
+                catch (Exception error) { Log(null, $"{light.Name}: {error.Message}"); }
+            }
             if (StageGuides.Instance != null)
             {
                 StageGuides.Instance.Clear();

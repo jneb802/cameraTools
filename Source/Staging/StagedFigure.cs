@@ -124,7 +124,7 @@ namespace cameraTools.Staging
         }
     }
 
-    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote }
+    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote, Light, Work }
 
     /// <summary>
     /// A fake player: a copy of the player prefab with every gameplay script removed (the replay's character copy,
@@ -156,6 +156,11 @@ namespace cameraTools.Staging
         private const float Arrive = 0.12f;
         private const float ChairSearch = 3f;
         private const float StationSearch = 5f;
+        /// <summary>How far from a fire a fake player may stand to light it.</summary>
+        private const float FireReach = 3.5f;
+        /// <summary>A work action's swings per stop and seconds between swings, unless the action sets count and gap.</summary>
+        private const int WorkSwings = 3;
+        private const float WorkGap = 1.4f;
         /// <summary>How far above its feet a fake player looks for the floor, so it climbs stairs but stays under a ceiling.</summary>
         private const float StepUp = 1f;
 
@@ -168,6 +173,7 @@ namespace cameraTools.Staging
         private static readonly int Crafting = Animator.StringToHash("crafting");
         private static readonly int EmoteTag = Animator.StringToHash("emote");
         private static readonly int EmoteStop = Animator.StringToHash("emote_stop");
+        private static readonly int Interact = Animator.StringToHash("interact");
         private static int _floorMask;
         private static int FloorMask => _floorMask != 0 ? _floorMask : _floorMask = LayerMask.GetMask("terrain", "piece", "static_solid", "Default", "Default_small", "vehicle");
 
@@ -205,13 +211,26 @@ namespace cameraTools.Staging
         private string _attachBool = "";
         private CraftingStation? _station;
         private float _nextPoke;
+        /// <summary>The hands as they were before a craft action put the station's tool in the right hand.</summary>
+        private (GameObject? Right, GameObject? Left, bool Sheathed)? _beforeCraft;
+        // light
+        private Fireplace? _fire;
+        private int _presses;
+        private int _pressCount;
+        private float _pressGap;
+        private float _nextPress;
+        private float _igniteAt;
+        // work
+        private string _swing = "";
+        private float _swingGap;
+        private float _nextSwing;
         // emote
         private string _emote = "";
         private bool _emoteBool;
         private bool _emoteLoop;
         private float _emoteAt;
 
-        public bool Busy => Mode is FigureMode.Walk or FigureMode.Face && _action != null && _action.Loop.Length == 0;
+        public bool Busy => Mode is FigureMode.Walk or FigureMode.Face or FigureMode.Light && _action != null && _action.Loop.Length == 0;
 
         public Vector3 Position => transform.position;
         public Vector3 AimPoint => transform.position + Vector3.up;
@@ -240,6 +259,8 @@ namespace cameraTools.Staging
                 figure._animator.applyRootMotion = false;
                 figure._animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 figure._animator.SetBool(OnGround, true);
+                // The player prefab's Animator starts in the spawn pose, kneeling for about 2 s; a fake player starts standing.
+                figure._animator.Update(3f);
                 // The player prefab's rigidbody interpolates: each frame it pulls the transform back toward its last
                 // physics position, so a walk set through the transform moves at about half speed.
                 foreach (Rigidbody rigidbody in body.GetComponentsInChildren<Rigidbody>(true)) rigidbody.interpolation = RigidbodyInterpolation.None;
@@ -348,9 +369,29 @@ namespace cameraTools.Staging
                     return;
                 case "craft":
                     EndState();
-                    Craft(Near(action.At));
+                    Craft(Near(action.At), action.Item);
                     Begin(action, FigureMode.Craft);
                     Behaviour = action;
+                    runner.ActionFinished(action);
+                    return;
+                case "light":
+                    EndState();
+                    Light(action);
+                    Begin(action, FigureMode.Light);
+                    return;
+                case "work":
+                    EndState();
+                    StartWork(action);
+                    if (action.Points.Count > 0)
+                    {
+                        _index = 0;
+                        _step = 1;
+                        _pauseUntil = 0f;
+                        _pauseLook = null;
+                    }
+                    Begin(action, action.Points.Count > 0 ? FigureMode.Walk : FigureMode.Work);
+                    Behaviour = action;
+                    // Work goes on until the next action: its label fires as it starts.
                     runner.ActionFinished(action);
                     return;
                 case "emote":
@@ -403,6 +444,16 @@ namespace cameraTools.Staging
             ReleaseChair();
             if (_station != null) _animator.SetInteger(Crafting, 0);
             _station = null;
+            if (_beforeCraft is var (right, left, sheathed))
+            {
+                _right = right;
+                _left = left;
+                _sheathed = sheathed;
+                _beforeCraft = null;
+                ShowEquipment();
+            }
+            _fire = null;
+            _swing = "";
             if (_emote.Length > 0)
             {
                 if (_emoteBool) _animator.SetBool("emote_" + _emote, false);
@@ -466,7 +517,7 @@ namespace cameraTools.Staging
             _chair = null;
         }
 
-        private void Craft(Vector3 near)
+        private void Craft(Vector3 near, string item)
         {
             CraftingStation station = CraftingStation.m_allStations
                                           .Where(s => s != null && s.m_useAnimation > 0 && Reach(s.transform.position, near) <= StationSearch)
@@ -483,8 +534,140 @@ namespace cameraTools.Staging
                 transform.position = new Vector3(stand.x, Floor(stand, Position.y + StepUp) ?? Position.y, stand.z);
             }
             _look = station.transform.position - Position;
+            // A player hammers at a workbench or a forge with an empty hand; the actor holds a hammer, so the work reads.
+            string tool = item.Length > 0 ? item : HammerAnimations.Contains(station.m_useAnimation) ? "Hammer" : "";
+            if (tool.Length > 0 && !tool.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                _beforeCraft = (_right, _left, _sheathed);
+                _sheathed = false;
+                Wear(tool);
+            }
             _animator.SetInteger(Crafting, station.m_useAnimation);
-            StageRunner.Instance?.Log(this, $"uses {Utils.GetPrefabName(station.gameObject)} (crafting animation {station.m_useAnimation})");
+            StageRunner.Instance?.Log(this, $"uses {Utils.GetPrefabName(station.gameObject)} (crafting animation {station.m_useAnimation}){(_beforeCraft != null ? " with " + tool : "")}");
+        }
+
+        /// <summary>The workbench's and the forge's crafting animations: every station that uses one is worked with a hammer.</summary>
+        private static HashSet<int> HammerAnimations => _hammerAnimations ??= new HashSet<int>(
+            new[] { "piece_workbench", "forge" }.Select(name => ZNetScene.instance.GetPrefab(name)?.GetComponent<CraftingStation>()?.m_useAnimation ?? 0).Where(a => a > 0));
+        private static HashSet<int>? _hammerAnimations;
+
+        /// <summary>The nearest fire (a campfire, hearth, brazier, sconce or standing torch) within 5 m of a point.</summary>
+        private static Fireplace FireNear(Vector3 near) =>
+            UnityEngine.Object.FindObjectsByType<Fireplace>(FindObjectsSortMode.None)
+                .Where(f => f != null && f.GetComponent<ZNetView>()?.GetZDO() != null && Reach(f.transform.position, near) <= StationSearch)
+                .OrderBy(f => Reach(f.transform.position, near))
+                .FirstOrDefault()
+            ?? throw new InvalidOperationException($"No fire within {StationSearch:F0} m of {Point(near)}");
+
+        /// <summary>Puts out the fire a light action will light, so it is dark until the actor lights it (at the start of a scene).</summary>
+        public void PutOutFire(StageAction action)
+        {
+            Fireplace fire = FireNear(Near(action.At));
+            FireState.Set(fire, false, false);
+            StageRunner.Instance?.Log(this, $"put out {Utils.GetPrefabName(fire.gameObject)} at {Point(fire.transform.position)} for {action.Name}");
+        }
+
+        /// <summary>
+        /// Faces the fire, reaches into it (the game's interact animation, count times, gap seconds apart) and lights it
+        /// just after the last reach. A burning fire is put out first. An actor further away than a reach from the fire's
+        /// edge steps in on its own side, as a crafter steps up to a station.
+        /// </summary>
+        private void Light(StageAction action)
+        {
+            Fireplace fire = FireNear(Near(action.At));
+            float distance = Utils.DistanceXZ(Position, fire.transform.position);
+            if (distance > FireReach)
+                throw new InvalidOperationException($"{Utils.GetPrefabName(fire.gameObject)} is {distance:F1} m away: stand within {FireReach:F1} m of the fire (walk or place the actor first)");
+            Vector3 away = Flat(Position - fire.transform.position) ?? fire.transform.forward;
+            float reach = FireEdge(fire, away) + 0.45f;
+            if (distance > reach + 0.2f)
+            {
+                // Step in only onto the same floor: next to a fire there can be a chest or a bench to land on.
+                Vector3 stand = fire.transform.position + away * reach;
+                if (Floor(stand, Position.y + StepUp) is float floor && Mathf.Abs(floor - Position.y) < 0.3f)
+                    transform.position = new Vector3(stand.x, floor, stand.z);
+                else StageRunner.Instance?.Log(this, $"stays {distance:F1} m from the fire: the floor beside it is not level with the actor's");
+            }
+            if (FireState.Burning(fire)) FireState.Set(fire, false, false);
+            _fire = fire;
+            _look = fire.transform.position - Position;
+            _speed = 0f;
+            _pressCount = action.Json["count"] != null ? Math.Max(1, action.Count) : 2;
+            _pressGap = action.Json["gap"] != null ? Math.Max(0.3f, action.Gap) : 1.1f;
+            _presses = 0;
+            // Turn to the fire first.
+            _nextPress = Time.time + 0.4f;
+            _igniteAt = float.PositiveInfinity;
+            StageRunner.Instance?.Log(this, $"lights {Utils.GetPrefabName(fire.gameObject)} at {Point(fire.transform.position)} after {_pressCount} reaches");
+        }
+
+        /// <summary>How far the fire's solid parts reach from its centre toward a side, across the ground.</summary>
+        private static float FireEdge(Fireplace fire, Vector3 side)
+        {
+            Vector3 centre = fire.transform.position;
+            Vector3 probe = centre + side * 5f;
+            float edge = 0.2f;
+            foreach (Collider collider in fire.GetComponentsInChildren<Collider>())
+            {
+                if (collider == null || !collider.enabled || collider.isTrigger) continue;
+                Vector3 closest = collider is MeshCollider { convex: false } ? collider.bounds.ClosestPoint(probe) : collider.ClosestPoint(probe);
+                edge = Mathf.Max(edge, Utils.DistanceXZ(closest, centre));
+            }
+            return Mathf.Min(edge, 2.5f);
+        }
+
+        private void StepLight()
+        {
+            if (_fire == null)
+            {
+                Finish("stopped: the fire is gone");
+                return;
+            }
+            Turn(_fire.transform.position - Position, Time.deltaTime);
+            if (_presses < _pressCount && Time.time >= _nextPress)
+            {
+                _animator.SetTrigger(Interact);
+                _presses++;
+                _nextPress = Time.time + _pressGap;
+                // The hand reaches the fire about half a second into the interact clip.
+                if (_presses == _pressCount) _igniteAt = Time.time + 0.5f;
+            }
+            if (Time.time < _igniteAt) return;
+            FireState.Set(_fire, true, true);
+            _fire = null;
+            Finish("lit");
+        }
+
+        /// <summary>
+        /// Swings the right hand's tool (its own use animation: a hoe, hammer, cultivator, pickaxe or axe) count times at
+        /// each point, gap seconds apart, and walks on to the next point; without points it swings in place until the next action.
+        /// </summary>
+        private void StartWork(StageAction action)
+        {
+            if (action.Item.Length > 0) Wear(action.Item);
+            GameObject tool = _right ?? throw new InvalidOperationException("work needs a tool in the right hand: give the actor one in gear or item=<Hoe|Hammer|Cultivator|PickaxeIron|AxeBronze>");
+            if (_sheathed)
+            {
+                _sheathed = false;
+                ShowEquipment();
+            }
+            Attack attack = Shared(tool).m_attack;
+            _swing = attack.m_attackAnimation + (attack.m_attackChainLevels > 1 ? "0" : "");
+            if (attack.m_attackAnimation.Length == 0) throw new InvalidOperationException($"{tool.name} has no use animation");
+            _swingGap = action.Json["gap"] != null ? Math.Max(0.3f, action.Gap) : WorkGap;
+            int swings = action.Json["count"] != null ? Math.Max(1, action.Count) : WorkSwings;
+            for (int i = 0; i < action.PointHolds.Count; i++) action.PointHolds[i] = swings * _swingGap;
+            if (Flat(action.Toward?.Ground() - Position) is Vector3 toward) _look = toward;
+            else if (action.Facing is float facing) _look = StagedActor.Compass(facing);
+            _nextSwing = Time.time + 0.3f;
+            StageRunner.Instance?.Log(this, $"works with {tool.name} ({_swing}, every {_swingGap:F1} s{(action.Points.Count > 0 ? $", {swings} swings at each of {action.Points.Count} points" : "")})");
+        }
+
+        private void StepSwing()
+        {
+            if (_swing.Length == 0 || Time.time < _nextSwing) return;
+            _animator.SetTrigger(_swing);
+            _nextSwing = Time.time + _swingGap;
         }
 
         private void StartEmote(string name, bool loop)
@@ -611,8 +794,11 @@ namespace cameraTools.Staging
             _animator.SetInteger(StateI, AnimationState);
         }
 
+        /// <summary>What the actor wears and holds, without the tool a craft action put in its hand.</summary>
         public IEnumerable<string> Gear() =>
-            _worn.Values.Concat(new[] { _right, _left }).Where(i => i != null).Select(i => i!.name);
+            _worn.Values.Concat(_beforeCraft is var (right, left, _) ? new[] { right, left } : new[] { _right, _left }).Where(i => i != null).Select(i => i!.name);
+
+        private bool Sheathed => _beforeCraft?.Sheathed ?? _sheathed;
 
         // ---- every frame ----
 
@@ -650,6 +836,13 @@ namespace cameraTools.Staging
                         _station.PokeInUse();
                         _nextPoke = Time.time + 0.5f;
                     }
+                    break;
+                case FigureMode.Light:
+                    StepLight();
+                    break;
+                case FigureMode.Work:
+                    Turn(_look, dt);
+                    StepSwing();
                     break;
                 case FigureMode.Emote:
                     Turn(_look, dt);
@@ -689,6 +882,8 @@ namespace cameraTools.Staging
             {
                 _speed = Mathf.MoveTowards(_speed, 0f, Acceleration * dt);
                 if (_pauseLook is Vector3 look) Turn(look - Position, dt);
+                else if (action.Do == "work" && action.Toward != null) Turn(action.Toward.Ground() - Position, dt);
+                if (action.Do == "work") StepSwing();
                 return;
             }
             Vector3 target = PointAt(_index);
@@ -716,6 +911,7 @@ namespace cameraTools.Staging
             if (hold > 0f)
             {
                 _pauseUntil = Time.time + hold;
+                _nextSwing = Time.time + 0.3f;
                 _pauseLook = action.PointLooks.Count > _index ? action.PointLooks[_index] : null;
             }
             int count = action.Points.Count;
@@ -736,6 +932,13 @@ namespace cameraTools.Staging
                             : action.Facing is float facing ? StagedActor.Compass(facing)
                             : PointAt(count - 1) - previous;
                         _speed = 0f;
+                        if (action.Do == "work")
+                        {
+                            // A work walk that does not loop works on at its last point.
+                            _pauseUntil = 0f;
+                            Mode = FigureMode.Work;
+                            return;
+                        }
                         Finish("arrived");
                         return;
                     }
@@ -814,7 +1017,7 @@ namespace cameraTools.Staging
                 action.Remove("delay");
                 action["t"] = 0;
             }
-            if (_sheathed) actor["sheathed"] = true;
+            if (Sheathed) actor["sheathed"] = true;
             else actor.Remove("sheathed");
             return (actor, action);
         }
@@ -827,16 +1030,19 @@ namespace cameraTools.Staging
             float heading = (Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg + 360f) % 360f;
             string detail = Mode switch
             {
+                FigureMode.Walk when _action?.Do == "work" => $" point={_index + 1}/{_action.Points.Count} swing={_swing}",
                 FigureMode.Walk when _action != null => $" point={_index + 1}/{_action.Points.Count} pace={_action.Pace}{(_action.Loop.Length > 0 ? " loop=" + _action.Loop : "")}",
                 FigureMode.Sit when _chair != null => $" seat={Utils.GetPrefabName(_chair.transform.root.gameObject)}",
                 FigureMode.Craft when _station != null => $" station={Utils.GetPrefabName(_station.gameObject)}",
+                FigureMode.Light when _fire != null => $" fire={Utils.GetPrefabName(_fire.gameObject)} reach={_presses}/{_pressCount}",
+                FigureMode.Work => $" swing={_swing}",
                 FigureMode.Emote => $" emote={_emote}{(_emoteLoop ? " loop" : "")}",
                 _ => ""
             };
             string gear = string.Join(",", Gear());
             return $"actor {Id} fake player mode={Mode.ToString().ToLowerInvariant()}{detail} " +
                    $"pos={p.x.ToString("F1", ci)},{p.y.ToString("F1", ci)},{p.z.ToString("F1", ci)} facing={heading.ToString("F0", ci)} " +
-                   $"look={Look} gear={(gear.Length > 0 ? gear : "none")}{(_sheathed ? " sheathed" : "")} replay={User}:{Key}";
+                   $"look={Look} gear={(gear.Length > 0 ? gear : "none")}{(_beforeCraft != null ? " holding=" + _right?.name : "")}{(Sheathed ? " sheathed" : "")} replay={User}:{Key}";
         }
     }
 }

@@ -88,7 +88,9 @@ namespace cameraTools.Replay
     {
         Created = 0,
         Destroyed = 1,
-        StateChanged = 2
+        StateChanged = 2,
+        /// <summary>A fire was lit (State 1) or went out (State 0).</summary>
+        FireChanged = 3
     }
 
     public struct WorldEvent

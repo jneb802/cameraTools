@@ -28,6 +28,9 @@ namespace cameraTools.Replay
             public bool Piece;
             public float Health;
             public int State;
+            /// <summary>The prefab's fire settings, when the piece is a fire.</summary>
+            public Fireplace? Fire;
+            public bool Burning;
         }
 
         private readonly ReplayFile _file;
@@ -194,6 +197,8 @@ namespace cameraTools.Replay
             if (!tracked.Piece) return;
             tracked.Health = HealthFraction(prefab, zdo);
             tracked.State = zdo.GetInt(ZDOVars.s_state, 0);
+            tracked.Fire = prefab.GetComponent<Fireplace>();
+            if (tracked.Fire != null) tracked.Burning = FireState.Burning(tracked.Fire, zdo);
             if (!existed) _file.WorldEvents.Add(PieceEvent(WorldEventType.Created, tracked, tracked.Position, tracked.Rotation, created));
         }
 
@@ -228,6 +233,13 @@ namespace cameraTools.Replay
         private void PieceChanged(Tracked tracked, ZDO zdo, float time)
         {
             if (!tracked.Piece) return;
+            if (tracked.Fire != null && FireState.Burning(tracked.Fire, zdo) is bool burning && burning != tracked.Burning)
+            {
+                tracked.Burning = burning;
+                WorldEvent fire = PieceEvent(WorldEventType.FireChanged, tracked, tracked.Position, tracked.Rotation, time);
+                fire.State = burning ? 1 : 0;
+                _file.WorldEvents.Add(fire);
+            }
             float health = HealthFraction(ZNetScene.instance.GetPrefab(zdo.GetPrefab()), zdo);
             int state = zdo.GetInt(ZDOVars.s_state, 0);
             if (Mathf.Approximately(health, tracked.Health) && state == tracked.State) return;
