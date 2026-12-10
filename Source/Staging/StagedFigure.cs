@@ -754,7 +754,7 @@ namespace cameraTools.Staging
         }
 
         /// <summary>The floor under a point given up to 1 m too high or too low (a point read from a map or a save).</summary>
-        private static Vector3 Settle(Vector3 point) => new(point.x, Floor(point, point.y + StepUp) ?? point.y, point.z);
+        internal static Vector3 Settle(Vector3 point) => new(point.x, Floor(point, point.y + StepUp) ?? point.y, point.z);
 
         /// <summary>The highest surface under a point, searched from 'top' down 4 m.</summary>
         private static float? Floor(Vector3 point, float top) =>
