@@ -75,9 +75,9 @@
     "contact": "none",
     "forward": 0.0,
     "side": 0.0,
-    "sink": 0.0,
+    "sink": 0.03,
     "gap": 0.01,
-    "feet": true,
+    "feet": false,
     "foot_reach": 0.25
   },
   "drunk_walk": {
@@ -138,9 +138,9 @@
     "contact": "none",
     "forward": 0.0,
     "side": 0.0,
-    "sink": 0.0,
+    "sink": 0.03,
     "gap": 0.01,
-    "feet": true,
+    "feet": false,
     "foot_reach": 0.25
   },
   "nervously_look_around": {
@@ -183,9 +183,9 @@
     "contact": "none",
     "forward": 0.0,
     "side": 0.0,
-    "sink": 0.0,
+    "sink": 0.05,
     "gap": 0.01,
-    "feet": true,
+    "feet": false,
     "foot_reach": 0.25
   },
   "swagger_walk": {
