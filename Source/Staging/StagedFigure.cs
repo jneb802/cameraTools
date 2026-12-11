@@ -495,7 +495,7 @@ namespace cameraTools.Staging
             _speed = 0f;
             _animator.SetFloat(ForwardSpeed, 0f);
             _clip = _animator.GetComponent<CustomAnimation>() ?? _animator.gameObject.AddComponent<CustomAnimation>();
-            _clip.Play(clip, action.Speed, contact ? 0f : action.Fade ?? 0.3f, action.Root && !contact, true, fit);
+            _clip.Play(clip, action.Speed, contact ? 0f : action.Fade ?? 0.3f, action.Root && !contact, true, fit, PropFit.Choose(fit, action.Prop));
             string result;
             try
             {
@@ -522,7 +522,7 @@ namespace cameraTools.Staging
             }
             _look = transform.forward;
             _clip.FitResult = result;
-            StageRunner.Instance?.Log(this, $"plays {clip.name} at {Point(Position)}: {result}");
+            StageRunner.Instance?.Log(this, $"plays {clip.name} at {Point(Position)}: {result}{(_clip.Prop != null ? " " + _clip.Prop.Result : "")}");
         }
 
         /// <summary>Puts the body on the floor where it is (a seat clip's body is lifted onto the seat).</summary>
@@ -913,7 +913,7 @@ namespace cameraTools.Staging
                 FigureMode.Sit when _chair != null => $" seat={Utils.GetPrefabName(_chair.transform.root.gameObject)}",
                 FigureMode.Craft when _station != null => $" station={Utils.GetPrefabName(_station.gameObject)}",
                 FigureMode.Emote => $" emote={_emote}{(_emoteLoop ? " loop" : "")}",
-                FigureMode.Anim when _clip?.Clip != null => $" clip={_clip.Clip.name}{(_clip.Fit != null ? " contact=" + _clip.Fit.Contact : "")}",
+                FigureMode.Anim when _clip?.Clip != null => $" clip={_clip.Clip.name}{(_clip.Fit != null ? " contact=" + _clip.Fit.Contact : "")}{(_clip.Prop != null ? " prop=" + _clip.Prop.Fit.Item : "")}",
                 _ => ""
             };
             string gear = string.Join(",", Gear());

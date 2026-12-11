@@ -27,7 +27,7 @@ namespace cameraTools.Staging
             "    Indoors give places as x,y,z with the floor height (it settles on the floor within 1 m): an x,z point snaps to the highest surface, which can be the roof.",
             "  A fake player can: hold, place, face, walk (loop=circle|back repeats it), sit [at=<near point>] (the nearest free chair, bench or throne within 3 m),",
             "  craft [at=<near point>] (the nearest crafting station within 5 m: it steps up, faces it and plays the station's animation), emote emote=<name> [loop=true],",
-            "  anim clip=<clip> [at=<near point>] [facing=deg|toward=..] [speed=1] [fade=0.3] [root=true] (an outside clip, ct_anim: its fit in animations/fits.json sits it on the nearest free seat, leans it on the wall behind, or stands it at the point),",
+            "  anim clip=<clip> [at=<near point>] [facing=deg|toward=..] [speed=1] [fade=0.3] [root=true] [prop=<prefab>|none] (an outside clip, ct_anim: its fit in animations/fits.json sits it on the nearest free seat, leans it on the wall behind, or stands it at the point, and puts its prop in the hands),",
             "  equip|unequip item=<name>, sheathe, draw. Emotes: " + string.Join(", ", FigureEmotes.Names) + ".",
             "  Groups: ct_stage do a,b,c emote emote=laugh loop=true [stagger=0.2], or \"actors\": [\"a\", \"b\", \"c\"] in a scene action: each starts stagger s after the one before.",
             "ct_stage save <scene> [replace=true] - write every fake player (look, gear, place, and its walk, seat, station, emote or clip) to scenes/<scene>.json, a scene that does not clear the area.",
