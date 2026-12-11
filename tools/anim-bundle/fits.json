@@ -16,5 +16,218 @@
     "gap": 0.01,
     "feet": true,
     "foot_reach": 0.25
+  },
+  "sitting": {
+    "contact": "seat",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "sitting_angry": {
+    "contact": "seat",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "sitting_talking": {
+    "contact": "seat",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "sitting_reclined": {
+    "contact": "seat",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "angry": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "arm_stretching": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "crouch_to_stand": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.03,
+    "gap": 0.01,
+    "feet": false,
+    "foot_reach": 0.25
+  },
+  "drunk_walk": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "female_walk": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "happy_idle": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "idle": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "jogging_with_box": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25,
+    "prop": {
+      "item": "dvergrprops_crate",
+      "hand": "both",
+      "from": 0.0,
+      "to": 0.0,
+      "size": 0.0,
+      "forward": 0.0,
+      "up": 0.0,
+      "side": 0.0,
+      "turn": 0.0,
+      "tilt": 0.0
+    }
+  },
+  "kneeling_pointing": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "nervously_look_around": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "picking_up_object": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25,
+    "prop": {
+      "item": "Tankard",
+      "hand": "right",
+      "from": 1.55,
+      "to": 0.0,
+      "size": 0.0,
+      "forward": 0.0,
+      "up": 0.0,
+      "side": 0.0,
+      "turn": 0.0,
+      "tilt": 0.0
+    }
+  },
+  "pointing_forward": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "praying": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "praying_stand_up": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.05,
+    "gap": 0.01,
+    "feet": false,
+    "foot_reach": 0.25
+  },
+  "swagger_walk": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "thankful": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
+  },
+  "thoughtful_head_shake": {
+    "contact": "none",
+    "forward": 0.0,
+    "side": 0.0,
+    "sink": 0.0,
+    "gap": 0.01,
+    "feet": true,
+    "foot_reach": 0.25
   }
 }

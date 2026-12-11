@@ -22,7 +22,7 @@ namespace cameraTools
         public float Forward;
         /// <summary>seat: how far the hips sit to the actor's right (+) or left (-) of the sit point, in metres.</summary>
         public float Side;
-        /// <summary>seat: how far the body sinks into the seat top (a cushion or clothes), in metres; below 0 lifts it.</summary>
+        /// <summary>seat: how far the body sinks into the seat top (a cushion or clothes); none: how far below its lowest point on the ground the body stands (a clip that kneels, then stands). Metres; below 0 lifts it.</summary>
         public float Sink;
         /// <summary>wall: the space left between the body (armor included, capes left out) and the wall, in metres.</summary>
         public float Gap = 0.01f;
@@ -30,10 +30,13 @@ namespace cameraTools
         public bool Feet = true;
         /// <summary>The highest a foot may be lifted or lowered by the foot IK, in metres; a foot further off the ground is left as it is.</summary>
         public float FootReach = 0.25f;
+        /// <summary>The object the hands hold while the clip plays, if any.</summary>
+        public PropFit? Prop;
 
         public static string FilePath => Path.Combine(AnimCommands.Folder, "fits.json");
 
-        public static readonly string[] Keys = { "contact", "forward", "side", "sink", "gap", "feet", "foot_reach" };
+        public static readonly string[] Keys = new[] { "contact", "forward", "side", "sink", "gap", "feet", "foot_reach", "prop" }
+            .Concat(PropFit.Keys.Select(k => "prop_" + k)).ToArray();
 
         public static ClipFit? Find(string clip)
         {
@@ -53,18 +56,24 @@ namespace cameraTools
                 Sink = json.Value<float?>("sink") ?? 0f,
                 Gap = json.Value<float?>("gap") ?? 0.01f,
                 Feet = json.Value<bool?>("feet") ?? true,
-                FootReach = json.Value<float?>("foot_reach") ?? 0.25f
+                FootReach = json.Value<float?>("foot_reach") ?? 0.25f,
+                Prop = json["prop"] is JObject prop ? PropFit.Parse(prop) : null
             };
             if (fit.Contact != "seat" && fit.Contact != "wall" && fit.Contact != "none")
                 throw new ArgumentException($"contact is seat, wall or none, not '{fit.Contact}'");
             return fit;
         }
 
-        public JObject ToJson() => new()
+        public JObject ToJson()
         {
-            ["contact"] = Contact, ["forward"] = Round(Forward), ["side"] = Round(Side), ["sink"] = Round(Sink),
-            ["gap"] = Round(Gap), ["feet"] = Feet, ["foot_reach"] = Round(FootReach)
-        };
+            JObject json = new()
+            {
+                ["contact"] = Contact, ["forward"] = Round(Forward), ["side"] = Round(Side), ["sink"] = Round(Sink),
+                ["gap"] = Round(Gap), ["feet"] = Feet, ["foot_reach"] = Round(FootReach)
+            };
+            if (Prop != null) json["prop"] = Prop.ToJson();
+            return json;
+        }
 
         /// <summary>Writes the clip's entry, changing only the keys given; the other clips' entries stay.</summary>
         public static ClipFit Save(string clip, IDictionary<string, string> keys)
@@ -76,7 +85,21 @@ namespace cameraTools
             {
                 string key = pair.Key.ToLowerInvariant();
                 if (!Keys.Contains(key)) throw new ArgumentException($"A fit key is one of {string.Join(", ", Keys)}, not '{pair.Key}'");
-                if (key == "contact") json[key] = pair.Value.ToLowerInvariant();
+                if (key == "prop")
+                {
+                    if (pair.Value.Equals("none", StringComparison.OrdinalIgnoreCase)) json.Remove("prop");
+                    else (json["prop"] as JObject ?? (JObject)(json["prop"] = new JObject()))["item"] = pair.Value;
+                }
+                else if (key.StartsWith("prop_", StringComparison.Ordinal))
+                {
+                    JObject prop = json["prop"] as JObject ?? throw new ArgumentException($"{key}: give the prop first, prop=<prefab>");
+                    string name = key.Substring(5);
+                    prop[name] = name == "hand" ? pair.Value.ToLowerInvariant()
+                        : name is "turn" or "tilt" ? CommandText.Number(pair.Value, -360f, 360f, key)
+                        : name is "from" or "to" ? CommandText.Number(pair.Value, 0f, 600f, key)
+                        : CommandText.Number(pair.Value, -2f, 2f, key);
+                }
+                else if (key == "contact") json[key] = pair.Value.ToLowerInvariant();
                 else if (key == "feet") json[key] = CommandText.Switch(pair.Value, true);
                 else json[key] = key == "foot_reach" ? CommandText.Number(pair.Value, 0f, 1f, key) : CommandText.Number(pair.Value, -2f, 2f, key);
             }
@@ -185,10 +208,14 @@ namespace cameraTools
                 Name(wall.collider), Point(wall.point), Heading(normal), clearance - fit.Gap, lift);
         }
 
-        /// <summary>Stands the body where it is, its lowest sole on the ground.</summary>
+        /// <summary>
+        /// Stands the body where it is, the lowest point of the whole clip on the ground, then lowers it by the fit's sink.
+        /// A clip that kneels and then stands up needs a sink: the lowest point is a knee in the kneel, so without it the
+        /// standing pose it ends and holds on floats.
+        /// </summary>
         public static string Stand(Transform root, CustomAnimation anim)
         {
-            float lift = GroundLift(root, anim.SamplePoses(Samples));
+            float lift = GroundLift(root, anim.SamplePoses(Samples)) - (anim.Fit?.Sink ?? 0f);
             root.position += Vector3.up * lift;
             anim.Feet = FootFit.Measure(anim.SamplePoses(1)[0], null);
             return Text("ground_lift={0:F2}", lift);

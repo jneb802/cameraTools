@@ -266,6 +266,8 @@ namespace cameraTools.Staging
         public float? Fade;
         /// <summary>anim: move the actor by the clip's own root motion (a walk clip).</summary>
         public bool Root;
+        /// <summary>anim: the object the hands hold instead of the clip's own prop (fits.json), or none.</summary>
+        public string Prop = "";
         /// <summary>The action as written in the scene file or the command.</summary>
         public JObject Json = new();
 
@@ -315,6 +317,7 @@ namespace cameraTools.Staging
                 Speed = json.Value<float?>("speed") ?? 1f,
                 Fade = json.Value<float?>("fade"),
                 Root = json.Value<bool?>("root") ?? false,
+                Prop = StageActorSpec.Text(json, "prop") ?? "",
                 Loop = json["loop"] is JToken loop && loop.Type == JTokenType.Boolean ? (loop.Value<bool>() ? "on" : "") : (StageActorSpec.Text(json, "loop") ?? "").ToLowerInvariant(),
                 Json = (JObject)json.DeepClone()
             };
@@ -463,6 +466,7 @@ namespace cameraTools.Staging
             if (Value is float health) parts.Add(health.ToString("F0", CultureInfo.InvariantCulture));
             if (Emote.Length > 0) parts.Add(Emote);
             if (Clip.Length > 0) parts.Add(Clip);
+            if (Prop.Length > 0) parts.Add("prop " + Prop);
             if (Loop.Length > 0) parts.Add("loop " + Loop);
             if ((Do == "sit" || Do == "craft" || Do == "anim") && At != null) parts.Add("near " + At);
             return string.Join(" ", parts);

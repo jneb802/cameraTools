@@ -2,7 +2,8 @@
 # Build Mixamo (or other humanoid) FBX animations into an asset bundle for `ct_anim load`.
 # Usage: build_anim_bundle.sh <bundle name> <output folder> <file.fbx>...
 # Makes a throwaway Unity project in a temporary folder, runs Unity in batch mode (no window) and deletes the
-# project afterwards. Each clip is named after its FBX file (spaces become underscores, lower case).
+# project afterwards. Each clip is named after its FBX file (spaces become underscores, lower case). clips.json in this
+# folder can cut a file into several clips, trim a clip, or make it play once (see BuildAnimBundle.cs).
 # Copy <output folder>/<bundle name> to BepInEx/config/cameraTools/animations/ in the game profile, with fits.json
 # from this folder (how each clip touches a seat or a wall: ct_anim fit).
 set -euo pipefail
@@ -13,6 +14,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 project="$(mktemp -d)/anim-bundle"
 mkdir -p "$project/Assets/Source" "$project/Assets/Editor"
 cp "$here/BuildAnimBundle.cs" "$project/Assets/Editor/"
+cp "$here/clips.json" "$project/Assets/"
 for fbx in "$@"; do
   name="$(basename "$fbx" .fbx | tr '[:upper:] ' '[:lower:]_')"
   cp "$fbx" "$project/Assets/Source/$name.fbx"
