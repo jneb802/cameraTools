@@ -124,7 +124,7 @@ namespace cameraTools.Staging
         }
     }
 
-    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote, Light, Work, Anim }
+    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote, Light, Open, Work, Anim }
 
     /// <summary>
     /// A fake player: a copy of the player prefab with every gameplay script removed (the replay's character copy,
@@ -158,6 +158,8 @@ namespace cameraTools.Staging
         private const float StationSearch = 5f;
         /// <summary>How far from a fire a fake player may stand to light it.</summary>
         private const float FireReach = 3.5f;
+        /// <summary>How far from a door a fake player may stand to open it, and how far from the point it looks for the door.</summary>
+        private const float DoorReach = 2.5f;
         /// <summary>A work action's swings per stop and seconds between swings, unless the action sets count and gap.</summary>
         private const int WorkSwings = 3;
         private const float WorkGap = 1.4f;
@@ -168,6 +170,7 @@ namespace cameraTools.Staging
         private static readonly int SidewaySpeed = Animator.StringToHash("sideway_speed");
         private static readonly int TurnSpeed = Animator.StringToHash("turn_speed");
         private static readonly int OnGround = Animator.StringToHash("onGround");
+        private static readonly int Wakeup = Animator.StringToHash("wakeup");
         private static readonly int StateF = Animator.StringToHash("statef");
         private static readonly int StateI = Animator.StringToHash("statei");
         private static readonly int Crafting = Animator.StringToHash("crafting");
@@ -220,6 +223,9 @@ namespace cameraTools.Staging
         private float _pressGap;
         private float _nextPress;
         private float _igniteAt;
+        // open
+        private List<Door> _doors = new();
+        private Vector3 _doorAt;
         // work
         private string _swing = "";
         private float _swingGap;
@@ -232,7 +238,7 @@ namespace cameraTools.Staging
         private bool _emoteLoop;
         private float _emoteAt;
 
-        public bool Busy => Mode is FigureMode.Walk or FigureMode.Face or FigureMode.Light && _action != null && _action.Loop.Length == 0;
+        public bool Busy => Mode is FigureMode.Walk or FigureMode.Face or FigureMode.Light or FigureMode.Open && _action != null && _action.Loop.Length == 0;
 
         public Vector3 Position => transform.position;
         public Vector3 AimPoint => transform.position + Vector3.up;
@@ -261,7 +267,10 @@ namespace cameraTools.Staging
                 figure._animator.applyRootMotion = false;
                 figure._animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 figure._animator.SetBool(OnGround, true);
-                // The player prefab's Animator starts in the spawn pose, kneeling for about 2 s; a fake player starts standing.
+                // The player prefab's Animator starts in the spawn pose, kneeling while its "wakeup" flag is set (Player clears
+                // it a second after spawn); a fake player starts standing. Without clearing the flag an actor with no action
+                // at the start stays hunched over, and walks hunched, until an emote or clip moves it out of that state.
+                figure._animator.SetBool(Wakeup, false);
                 figure._animator.Update(3f);
                 // The player prefab's rigidbody interpolates: each frame it pulls the transform back toward its last
                 // physics position, so a walk set through the transform moves at about half speed.
@@ -381,6 +390,11 @@ namespace cameraTools.Staging
                     Light(action);
                     Begin(action, FigureMode.Light);
                     return;
+                case "open":
+                    EndState();
+                    Open(action);
+                    Begin(action, FigureMode.Open);
+                    return;
                 case "work":
                     EndState();
                     StartWork(action);
@@ -467,6 +481,7 @@ namespace cameraTools.Staging
                 ShowEquipment();
             }
             _fire = null;
+            _doors.Clear();
             _swing = "";
             if (_emote.Length > 0)
             {
@@ -710,6 +725,74 @@ namespace cameraTools.Staging
             Finish("lit");
         }
 
+        /// <summary>The nearest door within 2.5 m of a point, with the other leaf of a double gate (a door within 2.5 m of it).</summary>
+        private static List<Door> DoorsNear(Vector3 near)
+        {
+            List<Door> doors = UnityEngine.Object.FindObjectsByType<Door>(FindObjectsSortMode.None)
+                .Where(d => d != null && d.m_nview != null && d.m_nview.IsValid()).ToList();
+            Door first = doors.Where(d => Reach(d.transform.position, near) <= DoorReach).OrderBy(d => Reach(d.transform.position, near)).FirstOrDefault()
+                ?? throw new InvalidOperationException($"No door within {DoorReach:F1} m of {Point(near)}");
+            return doors.Where(d => d == first || Reach(d.transform.position, first.transform.position) <= DoorReach).ToList();
+        }
+
+        private static string Names(List<Door> doors) => string.Join("+", doors.Select(d => Utils.GetPrefabName(d.gameObject)));
+
+        /// <summary>Closes the door an open action will open, so it is shut until the actor opens it (at the start of a scene).</summary>
+        public void CloseDoor(StageAction action)
+        {
+            List<Door> doors = DoorsNear(Near(action.At));
+            foreach (Door door in doors)
+                if (door.m_nview.GetZDO().GetInt(ZDOVars.s_state) != 0) door.m_nview.InvokeRPC("UseDoor", true);
+            StageRunner.Instance?.Log(this, $"closed {Names(doors)} at {Point(doors[0].transform.position)} for {action.Name}");
+        }
+
+        /// <summary>
+        /// Faces the door and opens it away from the actor after a short pause, as a player does (a player's door use has
+        /// no animation; the game's interact reach is a bend to the floor). The action ends when the door opens, so a walk
+        /// out can follow with after=.
+        /// </summary>
+        private void Open(StageAction action)
+        {
+            List<Door> doors = DoorsNear(Near(action.At));
+            _doorAt = doors.Select(DoorCentre).Aggregate(Vector3.zero, (sum, c) => sum + c) / doors.Count;
+            float distance = Utils.DistanceXZ(Position, _doorAt);
+            if (distance > DoorReach)
+                throw new InvalidOperationException($"{Names(doors)} is {distance:F1} m away: stand within {DoorReach:F1} m of the door (walk or place the actor first)");
+            _doors = doors;
+            _look = _doorAt - Position;
+            _speed = 0f;
+            _igniteAt = Time.time + 0.5f;
+            StageRunner.Instance?.Log(this, $"opens {Names(doors)} at {Point(_doorAt)}");
+        }
+
+        /// <summary>The middle of the door leaf: a door's own position is its hinge.</summary>
+        private static Vector3 DoorCentre(Door door)
+        {
+            Collider[] colliders = (door.GetComponentInChildren<Animator>()?.gameObject ?? door.gameObject).GetComponentsInChildren<Collider>()
+                .Where(c => c != null && c.enabled && !c.isTrigger).ToArray();
+            if (colliders.Length == 0) return door.transform.position;
+            Bounds bounds = colliders[0].bounds;
+            foreach (Collider collider in colliders) bounds.Encapsulate(collider.bounds);
+            return bounds.center;
+        }
+
+        private void StepOpen()
+        {
+            _doors.RemoveAll(d => d == null);
+            if (_doors.Count == 0)
+            {
+                Finish("stopped: the door is gone");
+                return;
+            }
+            Turn(_doorAt - Position, Time.deltaTime);
+            if (Time.time < _igniteAt) return;
+            foreach (Door door in _doors)
+                if (door.m_nview.GetZDO().GetInt(ZDOVars.s_state) == 0)
+                    door.m_nview.InvokeRPC("UseDoor", Vector3.Dot(door.transform.forward, Position - door.transform.position) < 0f);
+            _doors.Clear();
+            Finish("opened");
+        }
+
         /// <summary>
         /// Swings the right hand's tool (its own use animation: a hoe, hammer, cultivator, pickaxe or axe) count times at
         /// each point, gap seconds apart, and walks on to the next point; without points it swings in place until the next action.
@@ -911,6 +994,9 @@ namespace cameraTools.Staging
                     break;
                 case FigureMode.Light:
                     StepLight();
+                    break;
+                case FigureMode.Open:
+                    StepOpen();
                     break;
                 case FigureMode.Work:
                     Turn(_look, dt);
@@ -1117,6 +1203,7 @@ namespace cameraTools.Staging
                 FigureMode.Sit when _chair != null => $" seat={Utils.GetPrefabName(_chair.transform.root.gameObject)}",
                 FigureMode.Craft when _station != null => $" station={Utils.GetPrefabName(_station.gameObject)}",
                 FigureMode.Light when _fire != null => $" fire={Utils.GetPrefabName(_fire.gameObject)} reach={_presses}/{_pressCount}",
+                FigureMode.Open when _doors.Count > 0 => $" door={Names(_doors)}",
                 FigureMode.Work => $" swing={_swing}",
                 FigureMode.Emote => $" emote={_emote}{(_emoteLoop ? " loop" : "")}",
                 FigureMode.Anim when _clip?.Clip != null => $" clip={_clip.Clip.name}{(_clip.Fit != null ? " contact=" + _clip.Fit.Contact : "")}{(_clip.Prop != null ? " prop=" + _clip.Prop.Fit.Item : "")}",

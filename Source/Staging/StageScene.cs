@@ -189,12 +189,12 @@ namespace cameraTools.Staging
         public static readonly string[] Kinds =
         {
             "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
-            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "work", "anim"
+            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "open", "work", "anim"
         };
         /// <summary>What a fake player can do.</summary>
-        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "work", "anim", "equip", "unequip", "sheathe", "draw" };
+        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "open", "work", "anim", "equip", "unequip", "sheathe", "draw" };
         /// <summary>What only a fake player can do.</summary>
-        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "light", "work", "anim" };
+        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "light", "open", "work", "anim" };
         /// <summary>Moves that set the feet relative to the opponent.</summary>
         public static readonly string[] Footwork = { "step", "backstep", "strafe", "circle" };
 
@@ -472,7 +472,7 @@ namespace cameraTools.Staging
             if (Clip.Length > 0) parts.Add(Clip);
             if (Prop.Length > 0) parts.Add("prop " + Prop);
             if (Loop.Length > 0) parts.Add("loop " + Loop);
-            if (Do is "sit" or "craft" or "light" or "anim" && At != null) parts.Add("near " + At);
+            if (Do is "sit" or "craft" or "light" or "open" or "anim" && At != null) parts.Add("near " + At);
             return string.Join(" ", parts);
         }
     }

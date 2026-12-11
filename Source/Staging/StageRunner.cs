@@ -124,6 +124,12 @@ namespace cameraTools.Staging
                 try { (FindFigure(light.Actor) ?? throw new InvalidOperationException($"{light.Actor} is not a fake player")).PutOutFire(light); }
                 catch (Exception error) { Log(null, $"{light.Name}: {error.Message}"); }
             }
+            // A door that an actor opens in this scene is shut until then.
+            foreach (StageAction open in scene.Actions.Where(a => a.Do == "open"))
+            {
+                try { (FindFigure(open.Actor) ?? throw new InvalidOperationException($"{open.Actor} is not a fake player")).CloseDoor(open); }
+                catch (Exception error) { Log(null, $"{open.Name}: {error.Message}"); }
+            }
             if (StageGuides.Instance != null)
             {
                 StageGuides.Instance.Clear();
