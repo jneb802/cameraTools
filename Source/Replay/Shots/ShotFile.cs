@@ -87,11 +87,15 @@ namespace cameraTools.Replay.Shots
         public float t;
         /// <summary>For a key inside a freeze at <see cref="t"/>: output seconds into the freeze, from 0 to the freeze's seconds.</summary>
         public float? freeze;
-        /// <summary>[x, y, z] world point, or {"actor": "user:id", "offset": [x, y, z], "frame": "world"|"actor"}.</summary>
+        /// <summary>
+        /// [x, y, z] world point, or {"actor": "user:id", "offset": [x, y, z], "frame": "world"|"actor"}, or
+        /// {"mix": [a, b], "weight": w}: the point w of the way from position a to position b, each worked out at the frame's time.
+        /// </summary>
         public JToken? position;
         /// <summary>
         /// [x, y, z] world point, or {"actor": "user:id", "height": 0-1 of body height, "offset": [x, y, z]}; with
-        /// "between": "user:id" the target is the midpoint of the two actors (each at "height" of its own body).
+        /// "between": "user:id" the target is the midpoint of the two actors (each at "height" of its own body); or
+        /// {"mix": [a, b], "weight": w} as for <see cref="position"/>.
         /// </summary>
         public JToken? lookAt;
         public float? fov;
@@ -213,8 +217,7 @@ namespace cameraTools.Replay.Shots
             {
                 if (key.position == null) throw new ArgumentException($"Camera key at {key.t} has no position");
                 if (key.lookAt == null) throw new ArgumentException($"Camera key at {key.t} has no lookAt");
-                Actor(key.position); Actor(key.lookAt);
-                if (key.lookAt is JObject look && look["between"] != null) _tracks.Get((string)look["between"]!);
+                ValidatePoint(key.position, key.t); ValidatePoint(key.lookAt, key.t);
                 Ease(key.ease);
             }
             foreach (string actor in Shot.keepInFrame) _tracks.Get(actor);
@@ -251,6 +254,28 @@ namespace cameraTools.Replay.Shots
             }
         }
 
+        /// <summary>Checks a position or lookAt: its actors exist and a mix has two parts and a weight from 0 to 1.</summary>
+        private void ValidatePoint(JToken token, float t)
+        {
+            if (Mix(token) is (JToken a, JToken b, float weight))
+            {
+                if (weight < 0f || weight > 1f) throw new ArgumentException($"Camera key at {t} has mix weight {weight}; use 0 to 1");
+                ValidatePoint(a, t); ValidatePoint(b, t);
+                return;
+            }
+            Actor(token);
+            if (token is JObject look && look["between"] != null) _tracks.Get((string)look["between"]!);
+        }
+
+        /// <summary>The two parts and the weight of a {"mix": [a, b], "weight": w} point, or null for any other point.</summary>
+        private static (JToken A, JToken B, float Weight)? Mix(JToken token)
+        {
+            if (token is not JObject obj || obj["mix"] == null) return null;
+            if (obj["mix"] is not JArray parts || parts.Count != 2) throw new ArgumentException($"\"mix\" is a list of two points, not {obj["mix"]!.ToString(Formatting.None)}");
+            if (obj["weight"] == null) throw new ArgumentException("A \"mix\" point needs \"weight\" (0 to 1)");
+            return (parts[0], parts[1], (float)obj["weight"]!);
+        }
+
         private ActorTrack? Actor(JToken token) =>
             token is JObject obj && obj["actor"] != null ? _tracks.Get((string)obj["actor"]!) : null;
 
@@ -276,6 +301,7 @@ namespace cameraTools.Replay.Shots
         private Vector3 Position(JToken token, float time)
         {
             if (token is JArray) return Vector(token, Vector3.zero);
+            if (Mix(token) is (JToken a, JToken b, float weight)) return Vector3.Lerp(Position(a, time), Position(b, time), weight);
             ActorTrack track = Actor(token) ?? throw new ArgumentException("A position object needs \"actor\"");
             (Vector3 position, Quaternion rotation) = ActorPose(track, time);
             Vector3 offset = Vector(token["offset"], Vector3.zero);
@@ -291,6 +317,7 @@ namespace cameraTools.Replay.Shots
         private Vector3 Look(JToken token, float time)
         {
             if (token is JArray) return Vector(token, Vector3.zero);
+            if (Mix(token) is (JToken a, JToken b, float weight)) return Vector3.Lerp(Look(a, time), Look(b, time), weight);
             ActorTrack track = Actor(token) ?? throw new ArgumentException("A lookAt object needs \"actor\"");
             (Vector3 position, Quaternion rotation) = ActorPose(track, time);
             float fraction = token["height"] != null ? (float)token["height"]! : 0.6f;
@@ -477,18 +504,6 @@ namespace cameraTools.Replay.Shots
             Vector3 direction = look - position;
             if (direction.sqrMagnitude < 0.0001f) direction = Vector3.forward;
             return Quaternion.LookRotation(direction) * Quaternion.Euler(shake.y, shake.x, roll + shake.z);
-        }
-
-        /// <summary>Every actor named in the shot, for the check and for validation.</summary>
-        public IEnumerable<ActorTrack> NamedActors()
-        {
-            foreach (CameraKey key in Shot.camera)
-            {
-                ActorTrack? a = Actor(key.position!), b = Actor(key.lookAt!);
-                if (a != null) yield return a;
-                if (b != null) yield return b;
-            }
-            foreach (string actor in Shot.keepInFrame) yield return _tracks.Get(actor);
         }
 
         internal static string F(float value) => value.ToString("F2", CultureInfo.InvariantCulture);
