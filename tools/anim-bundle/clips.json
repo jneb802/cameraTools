@@ -3,7 +3,6 @@
     { "name": "praying", "end": 2.2 },
     { "name": "praying_stand_up", "source": "praying", "loop": false },
     { "name": "crouch_to_stand", "loop": false },
-    { "name": "picking_up_object", "loop": false },
-    { "name": "moving_object", "loop": false }
+    { "name": "picking_up_object", "loop": false }
   ]
 }
