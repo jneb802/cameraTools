@@ -125,7 +125,7 @@
     "feet": true,
     "foot_reach": 0.25,
     "prop": {
-      "item": "CargoCrate",
+      "item": "dvergrprops_crate",
       "hand": "both",
       "from": 0.0,
       "to": 0.0,
@@ -155,7 +155,7 @@
     "feet": false,
     "foot_reach": 0.25,
     "prop": {
-      "item": "CargoCrate",
+      "item": "dvergrprops_crate",
       "hand": "both",
       "from": 1.5,
       "to": 0.0,
@@ -185,7 +185,7 @@
     "feet": true,
     "foot_reach": 0.25,
     "prop": {
-      "item": "Tankard",
+      "item": "Honey",
       "hand": "right",
       "from": 1.55,
       "to": 0.0,

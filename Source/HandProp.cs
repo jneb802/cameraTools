@@ -94,6 +94,8 @@ namespace cameraTools
         /// <summary>A resting prop looks this far down for a surface under it; with none, the hands keep it.</summary>
         private const float RestReach = 0.6f;
         private const float OneHandSize = 0.25f;
+        /// <summary>How long a pick-up lifts the prop from its rest into the hands, and a put-down lowers it, in seconds.</summary>
+        private const float Ease = 0.25f;
 
         private CustomAnimation _anim = null!;
         private Animator _animator = null!;
@@ -107,7 +109,10 @@ namespace cameraTools
         /// <summary>Where the hands hold the prop when they take it, from the actor's root.</summary>
         private Vector3 _gripPosition;
         private Quaternion _gripRotation;
-        private (Vector3 Position, Quaternion Rotation)? _rest;
+        /// <summary>Where the prop rests now (null while held), and where a put-down started.</summary>
+        private (Vector3 Position, Quaternion Rotation)? _rest, _letGo;
+        /// <summary>Where it rested before the hands took it, for the lift.</summary>
+        private (Vector3 Position, Quaternion Rotation)? _pickedFrom;
         private bool _released;
 
         public PropFit Fit => _fit;
@@ -144,6 +149,18 @@ namespace cameraTools
         private void OnDestroy()
         {
             if (_prop != null) Destroy(_prop);
+        }
+
+        // A fake player hides its body (this component's object) while a replay plays over the world: the prop goes
+        // with it, or it would stay where it was, beside the replay's own copy.
+        private void OnDisable()
+        {
+            if (_prop != null) _prop.SetActive(false);
+        }
+
+        private void OnEnable()
+        {
+            if (_prop != null && !ReplayPlayer.IsPlaying) _prop.SetActive(true);
         }
 
         private void Measure()
@@ -202,23 +219,32 @@ namespace cameraTools
             double time = _anim.ClipTime;
             float from = Mathf.Clamp(_fit.From, 0f, length), to = _fit.To > 0f ? Mathf.Min(_fit.To, length) : length;
             bool before = time < from - 1e-4, after = time > to + 1e-4;
-            Vector3 position;
-            Quaternion rotation;
+            (Vector3 Position, Quaternion Rotation) pose;
             if (before || after)
             {
                 if (_rest == null || _released != after)
                 {
                     Transform root = _animator.transform.root;
-                    (Vector3 p, Quaternion r) = before ? (root.TransformPoint(_gripPosition), root.rotation * _gripRotation) : HeldPose();
-                    _rest = Rest(p, r);
+                    // Before the pick-up it rests where the hands will take it; after the put-down where they let go.
+                    (Vector3, Quaternion) start = before ? (root.TransformPoint(_gripPosition), root.rotation * _gripRotation) : HeldPose();
+                    _letGo = after ? start : null;
+                    _rest = Rest(start.Item1, start.Item2);
                     _released = after;
                 }
+                // With nothing to rest on, the hands keep it.
+                pose = _rest ?? HeldPose();
+                if (after && _rest != null && _letGo != null && time - to < Ease) pose = Blend(_letGo.Value, _rest.Value, (float)(time - to) / Ease);
+                _pickedFrom = before ? _rest : null;
             }
-            else _rest = null;
-            if (_rest is (Vector3, Quaternion) rest) (position, rotation) = rest;
-            else (position, rotation) = HeldPose();
+            else
+            {
+                _rest = null;
+                pose = HeldPose();
+                if (_pickedFrom != null && time - from < Ease) pose = Blend(_pickedFrom.Value, pose, (float)(time - from) / Ease);
+                else _pickedFrom = null;
+            }
             Held = _rest == null;
-            _prop.transform.SetPositionAndRotation(position, rotation);
+            _prop.transform.SetPositionAndRotation(pose.Position, pose.Rotation);
         }
 
         /// <summary>The prop's pose in the hands now: the pivot that puts the prop's middle where the hands hold it.</summary>
@@ -266,6 +292,12 @@ namespace cameraTools
             if (!Physics.Raycast(centre, Vector3.down, out RaycastHit hit, half + RestReach, AnimFitter.GroundMask, QueryTriggerInteraction.Ignore)) return null;
             Vector3 restCentre = new(centre.x, hit.point.y + half, centre.z);
             return (restCentre - level * (_bounds.center * _scale), level);
+        }
+
+        private static (Vector3, Quaternion) Blend((Vector3 Position, Quaternion Rotation) a, (Vector3 Position, Quaternion Rotation) b, float t)
+        {
+            t = Mathf.SmoothStep(0f, 1f, t);
+            return (Vector3.Lerp(a.Position, b.Position, t), Quaternion.Slerp(a.Rotation, b.Rotation, t));
         }
 
         /// <summary>The middle of the palm: halfway from the wrist to the middle finger's base.</summary>
