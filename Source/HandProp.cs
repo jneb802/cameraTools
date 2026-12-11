@@ -17,15 +17,25 @@ namespace cameraTools
     {
         /// <summary>The prefab of a piece, an item or another object; its gameplay scripts and colliders are removed.</summary>
         public string Item = "";
-        /// <summary>both: between the palms, as wide as the gap between them; right or left: on that palm.</summary>
+        /// <summary>
+        /// both: between the palms, as wide as the gap between them. right or left: in that hand; an item the game can
+        /// hold (it has an "attach" model) sits in the hand's equipment joint as the game holds it, any other object lies
+        /// on the palm.
+        /// </summary>
         public string Hand = "both";
         /// <summary>The clip time the hands take the prop, in seconds.</summary>
         public float From;
         /// <summary>The clip time the hands let go of it, in seconds; 0 is the end of the clip.</summary>
         public float To;
-        /// <summary>both: the prop's width between the palms, 0 to measure the gap; one hand: the prop's largest side. Metres.</summary>
+        /// <summary>
+        /// both: the prop's width between the palms, 0 to measure the gap. One hand: the prop's largest side, 0 for the
+        /// game's own size (an item the game can hold) or 0.25 m. Metres.
+        /// </summary>
         public float Size;
-        /// <summary>Moves the prop from where the hands put it: forward, up and to the actor's right, in metres.</summary>
+        /// <summary>
+        /// Moves the prop from where the hands put it, in metres: both hands: forward, up and to the actor's right; one
+        /// hand: along the hand's joint (game grip) or along the fingers, out of the palm and to the side (palm).
+        /// </summary>
         public float Forward, Up, Side;
         /// <summary>Turns the prop about its up axis and tips it forward, in degrees.</summary>
         public float Turn, Tilt;
@@ -82,7 +92,8 @@ namespace cameraTools
     /// <summary>
     /// Holds a <see cref="PropFit"/> prop in a character's hands while its clip plays. The prop follows the palms each
     /// frame after the Animator: between both palms, its width is the gap the palms leave over the held part of the
-    /// clip, measured on the posed mesh, so it fits every body; in one hand it lies on the palm. It is a presentation
+    /// clip, measured on the posed mesh, so it fits every body; in one hand an item sits where the game holds it, and
+    /// another object lies on the palm. It is a presentation
     /// copy with no colliders, recorded through <see cref="ReplayHooks.Visual"/>, so replays and renders show it.
     /// </summary>
     internal sealed class HandProp : MonoBehaviour
@@ -114,6 +125,13 @@ namespace cameraTools
         /// <summary>Where it rested before the hands took it, for the lift.</summary>
         private (Vector3 Position, Quaternion Rotation)? _pickedFrom;
         private bool _released;
+        /// <summary>
+        /// The game's grip for an item in one hand: the hand's equipment joint, where the item's "attach" model is in the
+        /// prop's space, and the item's "equipoffset" from the joint (as VisEquipment.AttachItem places it).
+        /// </summary>
+        private Transform? _joint;
+        private Vector3 _attachPosition, _equipPosition;
+        private Quaternion _attachRotation = Quaternion.identity, _equipRotation = Quaternion.identity;
 
         public PropFit Fit => _fit;
         public bool Held { get; private set; }
@@ -130,7 +148,7 @@ namespace cameraTools
             hand._fit = fit;
             hand._prop = GhostManager.CreateVisual(prefab, animator.transform.position, Quaternion.identity);
             hand._prop.name = "ct_prop_" + fit.Item;
-            try { hand.Measure(); }
+            try { hand.Measure(prefab); }
             catch
             {
                 hand.Discard();
@@ -163,7 +181,7 @@ namespace cameraTools
             if (_prop != null && !ReplayPlayer.IsPlaying) _prop.SetActive(true);
         }
 
-        private void Measure()
+        private void Measure(GameObject prefab)
         {
             _leftHand = _animator.GetBoneTransform(HumanBodyBones.LeftHand);
             _rightHand = _animator.GetBoneTransform(HumanBodyBones.RightHand);
@@ -191,7 +209,12 @@ namespace cameraTools
                 float width = _fit.Size > 0f ? _fit.Size : _palmGap;
                 _scale = width / Extent(turn, _bounds.size, Vector3.right);
             }
-            else _scale = (_fit.Size > 0f ? _fit.Size : OneHandSize) / Mathf.Max(_bounds.size.x, _bounds.size.y, _bounds.size.z);
+            else
+            {
+                FindGrip(prefab);
+                float largest = Mathf.Max(_bounds.size.x, _bounds.size.y, _bounds.size.z);
+                _scale = _fit.Size > 0f ? _fit.Size / largest : _joint != null ? _joint.lossyScale.x : OneHandSize / largest;
+            }
             _prop.transform.localScale = Vector3.one * _scale;
 
             Transform root = _animator.transform.root;
@@ -199,7 +222,34 @@ namespace cameraTools
             _gripPosition = position;
             _gripRotation = rotation;
             Result = Text("prop={0} hand={1} scale={2:F2}{3} held={4:F2}-{5:F2}s", _fit.Item, _fit.Hand, _scale,
-                _fit.Hand == "both" ? Text(" palm_gap={0:F3}", _palmGap) : "", from, to);
+                _fit.Hand == "both" ? Text(" palm_gap={0:F3}", _palmGap) : _joint != null ? " grip=game" : " grip=palm", from, to);
+        }
+
+        /// <summary>
+        /// For an item with an "attach" model, the hand's equipment joint on this body (found by the name of the Player
+        /// prefab's VisEquipment hand joint) and the item's layout; with none, the prop lies on the palm.
+        /// </summary>
+        private void FindGrip(GameObject prefab)
+        {
+            Transform? attach = null;
+            foreach (Transform child in prefab.transform)
+                if (child.name == "attach")
+                {
+                    attach = child;
+                    break;
+                }
+            GameObject? player = ZNetScene.instance != null ? ZNetScene.instance.GetPrefab("Player") : null;
+            VisEquipment? equipment = player != null ? player.GetComponent<VisEquipment>() : null;
+            Transform? joint = equipment == null ? null : _fit.Hand == "right" ? equipment.m_rightHand : equipment.m_leftHand;
+            if (attach == null || joint == null) return;
+            _joint = _animator.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == joint.name);
+            if (_joint == null) return;
+            _attachPosition = attach.localPosition;
+            _attachRotation = attach.localRotation;
+            Transform? offset = prefab.transform.Find("equipoffset");
+            if (offset == null) return;
+            _equipPosition = offset.position;
+            _equipRotation = offset.rotation;
         }
 
         /// <summary>The held pose in the root's space, read from the bones as they are now.</summary>
@@ -250,6 +300,15 @@ namespace cameraTools
         /// <summary>The prop's pose in the hands now: the pivot that puts the prop's middle where the hands hold it.</summary>
         private (Vector3, Quaternion) HeldPose()
         {
+            Quaternion turn = Quaternion.Euler(_fit.Tilt, _fit.Turn, 0f);
+            if (_joint != null)
+            {
+                // The item's attach model where the game puts it in the hand, then the prop's pivot from it.
+                Quaternion attach = _joint.rotation * _equipRotation * turn;
+                Vector3 grip = _joint.TransformPoint(_equipPosition) + _joint.rotation * new Vector3(_fit.Side, _fit.Up, _fit.Forward);
+                Quaternion pivot = attach * Quaternion.Inverse(_attachRotation);
+                return (grip - pivot * (_attachPosition * _scale), pivot);
+            }
             Vector3 centre;
             Quaternion frame;
             if (_fit.Hand == "both")
@@ -269,12 +328,12 @@ namespace cameraTools
                 Vector3 palm = Palm(hand, rightHand ? _rightMiddle : _leftMiddle);
                 (Vector3 fingers, Vector3 normal) = PalmAxes(hand, rightHand);
                 frame = Quaternion.LookRotation(fingers, normal);
-                Quaternion turned = frame * Quaternion.Euler(_fit.Tilt, _fit.Turn, 0f);
+                Quaternion turned = frame * turn;
                 // The prop lies on the palm: its middle is half its thickness out from the palm skin.
                 float half = Extent(turned, _bounds.size * _scale, Vector3.up, frame) * 0.5f;
                 centre = palm + normal * (PalmDepth + half);
             }
-            Quaternion rotation = frame * Quaternion.Euler(_fit.Tilt, _fit.Turn, 0f);
+            Quaternion rotation = frame * turn;
             centre += frame * new Vector3(_fit.Side, _fit.Up, _fit.Forward);
             return (centre - rotation * (_bounds.center * _scale), rotation);
         }
