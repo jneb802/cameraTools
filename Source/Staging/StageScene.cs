@@ -189,12 +189,12 @@ namespace cameraTools.Staging
         public static readonly string[] Kinds =
         {
             "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
-            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "anim"
+            "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "work", "anim"
         };
         /// <summary>What a fake player can do.</summary>
-        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "anim", "equip", "unequip", "sheathe", "draw" };
+        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "work", "anim", "equip", "unequip", "sheathe", "draw" };
         /// <summary>What only a fake player can do.</summary>
-        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "anim" };
+        public static readonly string[] FigureOnly = { "sit", "craft", "emote", "light", "work", "anim" };
         /// <summary>Moves that set the feet relative to the opponent.</summary>
         public static readonly string[] Footwork = { "step", "backstep", "strafe", "circle" };
 
@@ -375,9 +375,13 @@ namespace cameraTools.Staging
                 throw new ArgumentException($"{action.Name}: anim needs clip=<clip name> (ct_anim list)");
             if (action.Do == "anim" && (action.Speed <= 0f || action.Speed > 10f))
                 throw new ArgumentException($"{action.Name}: speed is above 0 and at most 10");
-            if (action.Do == "walk" && action.Loop == "on") action.Loop = "circle";
-            if (action.Loop.Length > 0 && !(action.Do == "walk" && action.Loop is "circle" or "back") && !(action.Do == "emote" && action.Loop == "on"))
-                throw new ArgumentException($"{action.Name}: loop is circle or back on a walk, or true on an emote");
+            if (action.Do is "walk" or "work" && action.Loop == "on") action.Loop = "circle";
+            if (action.Loop.Length > 0 && !(action.Do is "walk" or "work" && action.Loop is "circle" or "back") && !(action.Do == "emote" && action.Loop == "on"))
+                throw new ArgumentException($"{action.Name}: loop is circle or back on a walk or a work with points, or true on an emote");
+            if (action.Do == "work" && action.Loop.Length > 0 && action.Points.Count < 2)
+                throw new ArgumentException($"{action.Name}: a looping work needs 2 or more points");
+            if (action.Do == "work" && (action.Path.Length > 0 || action.Route.Length > 0 || action.To != null))
+                throw new ArgumentException($"{action.Name}: work takes its stops as points, not path, route or to");
             if (action.Do == "walk" && action.Loop.Length > 0 && (action.To != null || action.Jump || action.Fly != null || action.Then != "hold"))
                 throw new ArgumentException($"{action.Name}: a looping walk has fixed points: no to, jump, fly or then");
             return action;
@@ -468,7 +472,7 @@ namespace cameraTools.Staging
             if (Clip.Length > 0) parts.Add(Clip);
             if (Prop.Length > 0) parts.Add("prop " + Prop);
             if (Loop.Length > 0) parts.Add("loop " + Loop);
-            if ((Do == "sit" || Do == "craft" || Do == "anim") && At != null) parts.Add("near " + At);
+            if (Do is "sit" or "craft" or "light" or "anim" && At != null) parts.Add("near " + At);
             return string.Join(" ", parts);
         }
     }

@@ -27,6 +27,11 @@ namespace cameraTools.Replay
 
         private static readonly int Hash_State = Animator.StringToHash("state");
 
+        // Real fires whose burning the recording changed: their fuel and switch before playback, put back at the end.
+        private readonly Dictionary<ZDOID, (Fireplace Fire, (float Fuel, int State) Saved)> _fires = new();
+        // True while SeekTo replays the events up to the new time: fires change without their flash and sound.
+        private bool _seeking;
+
         private struct OriginalState
         {
             public float HealthFraction;
@@ -96,6 +101,17 @@ namespace cameraTools.Replay
                 }
             }
 
+            // A fire the recording lit or put out starts the way it was before its first change.
+            var firstFire = new HashSet<ZDOID>();
+            foreach (var evt in _events)
+            {
+                var zdoid = new ZDOID(evt.ZdoUserID, evt.ZdoID);
+                if (evt.Type != WorldEventType.FireChanged || !firstFire.Add(zdoid)) continue;
+                if (!_zdoidLookup.TryGetValue(zdoid, out var nview) || nview == null || !nview || nview.GetComponent<Fireplace>() is not Fireplace fire) continue;
+                if (!_fires.ContainsKey(zdoid) && FireState.Read(fire) is (float, int) saved) _fires[zdoid] = (fire, saved);
+                FireState.Set(fire, evt.State != 1, false);
+            }
+
             // Spawn ghosts for destroyed category at their first event state
             foreach (var evt in _events)
             {
@@ -154,7 +170,9 @@ namespace cameraTools.Replay
             // Re-initialize and replay to target time
             Initialize();
             _eventIndex = 0;
+            _seeking = true;
             UpdatePlayback(time);
+            _seeking = false;
         }
 
         public void RestoreAll()
@@ -179,6 +197,10 @@ namespace cameraTools.Replay
                     ApplyVisualState(nview.gameObject, kvp.Value.HealthFraction, kvp.Value.State);
             }
             _overriddenObjects.Clear();
+
+            foreach (var fire in _fires.Values)
+                if (fire.Fire != null) FireState.Restore(fire.Fire, fire.Saved);
+            _fires.Clear();
         }
 
         private void ProcessEvent(WorldEvent evt)
@@ -217,6 +239,13 @@ namespace cameraTools.Replay
 
                     _ghostManager.RemoveWorldGhost(evt.ZdoUserID, evt.ZdoID);
                     _activeWorldGhosts.Remove(zdoid);
+                    break;
+                }
+
+                case WorldEventType.FireChanged:
+                {
+                    if (_fires.TryGetValue(zdoid, out var fire) && fire.Fire != null)
+                        FireState.Set(fire.Fire, evt.State == 1, !_seeking);
                     break;
                 }
 
