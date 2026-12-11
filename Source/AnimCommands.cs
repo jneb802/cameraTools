@@ -22,17 +22,21 @@ namespace cameraTools
             "ct_anim load <bundle> - load the animation clips in an asset bundle file; a bare name is read from BepInEx/config/cameraTools/animations/.",
             "ct_anim list - loaded clips with length, humanoid flag and loop flag.",
             "ct_anim play <clip> [target=player|<fake player id>|<object name>] [speed=1] [fade=0.3] [root=on|off] [ik=on|off] - play a clip on the character (this client only; replays record it). root=on moves the character by the clip's own root motion (walks); ik=on keeps the game's foot and look IK.",
-            "ct_anim stop [target] [fade=0.3] - give the character back to its own animations. ct_anim status - what plays where."
+            "ct_anim stop [target] [fade=0.3] - give the character back to its own animations. ct_anim status - what plays where.",
+            "ct_anim fit <clip> [contact=seat|wall|none] [forward=m] [side=m] [sink=m] [gap=m] [feet=on|off] [foot_reach=m] - show or change how the clip touches the world (animations/fits.json).",
+            "  A fitted clip plays on a fake player with ct_stage do <id> anim clip=<clip> [at=<near point>] [facing=deg]: seat sits on the nearest free chair or bench's sit point, wall leans on the wall behind, and the feet stay on the ground.",
+            "ct_anim check [target] - the posed body against the world now: each sole's height above the ground, the gap to the wall behind (wall clips) and to the seat under the hips (seat clips) (metres; below 0 is inside)."
         };
 
         private static readonly Dictionary<string, AnimationClip> Clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
-        private static readonly List<AssetBundle> Bundles = new List<AssetBundle>();
+        /// <summary>The bundle files loaded, by full path: Unity refuses to load one file twice.</summary>
+        private static readonly Dictionary<string, AssetBundle> Loaded = new(StringComparer.Ordinal);
 
         internal static string Folder => Path.Combine(BepInEx.Paths.ConfigPath, "cameraTools", "animations");
 
         internal static void Register()
         {
-            new Terminal.ConsoleCommand("ct_anim", "Outside animation clips: ct_anim load <bundle> | list | play <clip> [target=] [speed=] [fade=] [root=] [ik=] | stop [target] | status", args =>
+            new Terminal.ConsoleCommand("ct_anim", "Outside animation clips: ct_anim load <bundle> | list | play <clip> [target=] [speed=] [fade=] [root=] [ik=] | stop [target] | status | fit <clip> [key=value] | check [target]", args =>
             {
                 try { args.Context.AddString("OK: " + Run(args)); }
                 catch (Exception error) { args.Context.AddString(CommandText.Error(error)); }
@@ -41,18 +45,30 @@ namespace cameraTools
 
         private static string Run(Terminal.ConsoleEventArgs args)
         {
-            string action = CommandText.Arg(args, 1, "ct_anim load <bundle> | list | play <clip> | stop [target] | status").ToLowerInvariant();
+            string action = CommandText.Arg(args, 1, "ct_anim load <bundle> | list | play <clip> | stop [target] | status | fit <clip> | check [target]").ToLowerInvariant();
             Dictionary<string, string> keys = Keys(args, 2);
             switch (action)
             {
                 case "load": return Load(CommandText.Arg(args, 2, "ct_anim load <bundle>"));
+                case "fit":
+                {
+                    string name = CommandText.Arg(args, 2, "ct_anim fit <clip> [contact=seat|wall|none] [forward=] [side=] [sink=] [gap=] [feet=] [foot_reach=]");
+                    if (keys.Count == 0) return $"fit {name}: " + (ClipFit.Find(name)?.ToString() ?? "none (the clip plays where the actor stands)");
+                    return $"fit {name}: {ClipFit.Save(name, keys)} file={ClipFit.FilePath}";
+                }
+                case "check":
+                {
+                    string target = args.Length > 2 && !args[2].Contains("=") ? args[2] : Get(keys, "target", "player");
+                    Animator animator = Target(target);
+                    return $"check {animator.transform.root.name}: " + AnimFitter.Check(animator.transform.root, animator, animator.GetComponent<CustomAnimation>()?.Fit?.Contact);
+                }
                 case "list":
                     return Clips.Count == 0 ? "clips=0" : $"clips={Clips.Count} " + string.Join(" ", Clips.Values.Select(c =>
                         string.Format(CultureInfo.InvariantCulture, "{0}(length={1:F2} human={2} loop={3})", c.name, c.length, c.humanMotion, c.isLooping)));
                 case "play":
                 {
                     string name = CommandText.Arg(args, 2, "ct_anim play <clip> [target=] [speed=] [fade=] [root=] [ik=]");
-                    if (!Clips.TryGetValue(name, out AnimationClip clip)) throw new ArgumentException($"No clip '{name}' loaded: ct_anim list");
+                    AnimationClip clip = Clip(name);
                     Animator animator = Target(Get(keys, "target", "player"));
                     float speed = keys.ContainsKey("speed") ? CommandText.Number(keys["speed"], 0f, 10f, "speed") : 1f;
                     float fade = keys.ContainsKey("fade") ? CommandText.Number(keys["fade"], 0f, 5f, "fade") : 0.3f;
@@ -75,16 +91,29 @@ namespace cameraTools
                     CustomAnimation[] playing = UnityEngine.Object.FindObjectsOfType<CustomAnimation>().Where(p => p.Clip != null).ToArray();
                     return $"clips={Clips.Count} playing={playing.Length} " + string.Join(" ", playing.Select(p => p.Describe()));
                 }
-                default: throw new ArgumentException("Use load, list, play, stop or status");
+                default: throw new ArgumentException("Use load, list, play, stop, status, fit or check");
             }
+        }
+
+        /// <summary>A loaded clip; when none has the name, every bundle in the animations folder not yet loaded is loaded first.</summary>
+        internal static AnimationClip Clip(string name)
+        {
+            if (Clips.TryGetValue(name, out AnimationClip clip)) return clip;
+            if (Directory.Exists(Folder))
+                foreach (string file in Directory.GetFiles(Folder).Where(f => !f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !Loaded.ContainsKey(Path.GetFullPath(f))))
+                {
+                    try { Load(file); }
+                    catch (Exception error) { cameraToolsPlugin.TemplateLogger.LogWarning($"ct_anim: skipped {Path.GetFileName(file)}: {error.Message}"); }
+                }
+            return Clips.TryGetValue(name, out clip) ? clip : throw new ArgumentException($"No clip '{name}' in the loaded bundles or in {Folder}: ct_anim list");
         }
 
         private static string Load(string file)
         {
-            string path = Path.IsPathRooted(file) ? file : Path.Combine(Folder, file);
+            string path = Path.GetFullPath(Path.IsPathRooted(file) ? file : Path.Combine(Folder, file));
             if (!File.Exists(path)) throw new ArgumentException("No bundle file at " + path);
             AssetBundle bundle = AssetBundle.LoadFromFile(path) ?? throw new InvalidOperationException("Unity could not load " + path + " (already loaded, or built for another Unity version or platform)");
-            Bundles.Add(bundle);
+            Loaded[path] = bundle;
             AnimationClip[] clips = bundle.LoadAllAssets<AnimationClip>();
             foreach (AnimationClip clip in clips) Clips[clip.name] = clip;
             return $"loaded={clips.Length} from={Path.GetFileName(path)} clips=" + string.Join(",", clips.Select(c => c.name));
@@ -94,7 +123,7 @@ namespace cameraTools
         /// The Animator of the local player, of the fake player (ct_stage) with that id, or of the nearest character or
         /// fake player whose object name starts with the name.
         /// </summary>
-        private static Animator Target(string name)
+        internal static Animator Target(string name)
         {
             GameObject body;
             if (name.Equals("player", StringComparison.OrdinalIgnoreCase))
@@ -150,6 +179,14 @@ namespace cameraTools
         private bool _root;
 
         internal AnimationClip? Clip { get; private set; }
+        /// <summary>The clip's contact entry (fits.json) while it plays fitted: its feet are held on the ground.</summary>
+        internal ClipFit? Fit { get; private set; }
+        /// <summary>What the fit measured and moved, for the log and ct_anim status.</summary>
+        internal string FitResult = "";
+        /// <summary>The fitted clip's foot measurements, set when it is placed; the foot IK waits for them.</summary>
+        internal FootFit? Feet;
+        /// <summary>While the fit reads poses, the foot IK stays off, so it does not bend the pose being measured.</summary>
+        private bool _sampling;
 
         private void Awake()
         {
@@ -160,11 +197,13 @@ namespace cameraTools
             _figure = GetComponentInParent<Staging.StagedFigure>()?.transform;
         }
 
-        internal void Play(AnimationClip clip, float speed, float fade, bool root, bool ik)
+        internal void Play(AnimationClip clip, float speed, float fade, bool root, bool ik, ClipFit? fit = null)
         {
             DestroyGraph();
             Clip = clip;
             _root = root;
+            Fit = fit;
+            FitResult = "";
             _graph = PlayableGraph.Create("ct_anim " + clip.name);
             _graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
             _output = AnimationPlayableOutput.Create(_graph, "ct_anim", _animator);
@@ -187,8 +226,67 @@ namespace cameraTools
             if (fade <= 0f) DestroyGraph();
         }
 
-        internal string Describe() => string.Format(CultureInfo.InvariantCulture, "{0}:{1}@{2:F2}s(weight={3:F2} root={4})",
-            transform.root.name, Clip != null ? Clip.name : "-", _graph.IsValid() ? _playable.GetTime() : 0.0, _weight, _root);
+        internal string Describe() => string.Format(CultureInfo.InvariantCulture, "{0}:{1}@{2:F2}s(weight={3:F2} root={4}{5})",
+            transform.root.name, Clip != null ? Clip.name : "-", _graph.IsValid() ? _playable.GetTime() : 0.0, _weight, _root,
+            Fit != null ? " contact=" + Fit.Contact + (FitResult.Length > 0 ? " " + FitResult : "") : "");
+
+        /// <summary>
+        /// The body posed at <paramref name="count"/> times spread over the clip (one: the current time), each read from
+        /// the skinned meshes. The clip's time and weight are put back afterwards.
+        /// </summary>
+        internal List<Pose> SamplePoses(int count)
+        {
+            if (!_graph.IsValid() || Clip == null) throw new InvalidOperationException("No clip plays");
+            double time = _playable.GetTime();
+            List<Pose> poses = new();
+            _sampling = true;
+            for (int i = 0; i < count; i++)
+            {
+                double at = count == 1 ? time : Clip.length * i / count;
+                _playable.SetTime(at);
+                _output.SetWeight(1f);
+                _graph.Evaluate(0f);
+                poses.Add(Pose.Read(_animator));
+            }
+            _playable.SetTime(time);
+            _output.SetWeight(_weight);
+            _sampling = false;
+            return poses;
+        }
+
+        /// <summary>
+        /// Foot IK for a fitted clip: a foot whose sole is within the fit's reach of the ground under it is set on the ground,
+        /// and in a lean a raised foot within reach of the wall is set against the wall, both keeping the foot's turn, so
+        /// feet neither float nor sink on a seat of another height, on sloped ground or at a wall. Unity calls this because
+        /// the clip's playable asks for IK (SetApplyPlayableIK); the IK goal of a foot is its ankle.
+        /// </summary>
+        private void OnAnimatorIK(int layer)
+        {
+            if (Feet == null || Fit == null || !Fit.Feet || _sampling || !_graph.IsValid() || _weight <= 0f) return;
+            Foot(AvatarIKGoal.LeftFoot, 0);
+            Foot(AvatarIKGoal.RightFoot, 1);
+        }
+
+        private void Foot(AvatarIKGoal goal, int index)
+        {
+            FootFit feet = Feet!;
+            ClipFit fit = Fit!;
+            float reach = fit.FootReach;
+            Vector3 ankle = _animator.GetIKPosition(goal);
+            Vector3 target;
+            float sole = ankle.y - feet.Sole[index];
+            if (AnimFitter.Ground(ankle, ankle.y + 0.5f) is float ground && Mathf.Abs(ground - sole) <= reach)
+                target = ankle + Vector3.up * (ground - sole);
+            else if (feet.WallNormal is Vector3 n
+                     && Physics.Raycast(ankle + n * 0.6f, -n, out RaycastHit wall, 0.6f + reach + 0.3f, AnimFitter.SolidMask, QueryTriggerInteraction.Ignore)
+                     && Mathf.Abs(Vector3.Dot(ankle - wall.point, n) - feet.Back[index] - fit.Gap) <= reach)
+                target = ankle - n * (Vector3.Dot(ankle - wall.point, n) - feet.Back[index] - fit.Gap);
+            else return;
+            _animator.SetIKPositionWeight(goal, _weight);
+            _animator.SetIKRotationWeight(goal, _weight);
+            _animator.SetIKPosition(goal, target);
+            _animator.SetIKRotation(goal, _animator.GetIKRotation(goal));
+        }
 
         private void Update()
         {
@@ -215,6 +313,9 @@ namespace cameraTools
         {
             if (_graph.IsValid()) _graph.Destroy();
             Clip = null;
+            Fit = null;
+            Feet = null;
+            FitResult = "";
             _weight = 0f;
         }
 

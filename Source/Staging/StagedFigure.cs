@@ -124,7 +124,7 @@ namespace cameraTools.Staging
         }
     }
 
-    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote }
+    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote, Anim }
 
     /// <summary>
     /// A fake player: a copy of the player prefab with every gameplay script removed (the replay's character copy,
@@ -205,6 +205,8 @@ namespace cameraTools.Staging
         private string _attachBool = "";
         private CraftingStation? _station;
         private float _nextPoke;
+        // anim: an outside clip (ct_anim) on this body
+        private CustomAnimation? _clip;
         // emote
         private string _emote = "";
         private bool _emoteBool;
@@ -353,6 +355,13 @@ namespace cameraTools.Staging
                     Behaviour = action;
                     runner.ActionFinished(action);
                     return;
+                case "anim":
+                    EndState();
+                    PlayClip(action);
+                    Begin(action, FigureMode.Anim);
+                    Behaviour = action;
+                    runner.ActionFinished(action);
+                    return;
                 case "emote":
                     EndState();
                     if (action.Toward != null) _look = action.Toward.Ground() - Position;
@@ -400,6 +409,11 @@ namespace cameraTools.Staging
                 Vector3 seat = transform.position;
                 transform.position = new Vector3(seat.x, Floor(seat, seat.y - 0.05f) ?? seat.y, seat.z);
             }
+            if (_clip != null && _clip.Clip != null)
+            {
+                _clip.Stop(0.3f);
+                StandUp();
+            }
             ReleaseChair();
             if (_station != null) _animator.SetInteger(Crafting, 0);
             _station = null;
@@ -442,7 +456,8 @@ namespace cameraTools.Staging
         /// <summary>Distance across the ground, with things more than 2.5 m above or below left out (another floor).</summary>
         private static float Reach(Vector3 from, Vector3 to) => Mathf.Abs(from.y - to.y) > 2.5f ? float.MaxValue : Utils.DistanceXZ(from, to);
 
-        private void Sit(Vector3 near)
+        /// <summary>Takes the nearest free chair, bench or throne within reach of the point.</summary>
+        private Chair TakeChair(Vector3 near)
         {
             Chair chair = UnityEngine.Object.FindObjectsByType<Chair>(FindObjectsSortMode.None)
                               .Where(c => c != null && c.m_attachPoint != null && !Taken.Contains(c) && !c.m_inShip
@@ -452,12 +467,69 @@ namespace cameraTools.Staging
                           ?? throw new InvalidOperationException($"No free chair, bench or throne within {ChairSearch:F0} m of {Point(near)}");
             _chair = chair;
             Taken.Add(chair);
+            return chair;
+        }
+
+        private void Sit(Vector3 near)
+        {
+            Chair chair = TakeChair(near);
             _attachBool = chair.m_attachAnimation;
             transform.SetPositionAndRotation(chair.m_attachPoint.position, chair.m_attachPoint.rotation);
             _look = transform.forward;
             _speed = 0f;
             _animator.SetBool(_attachBool, true);
             StageRunner.Instance?.Log(this, $"sits on {Utils.GetPrefabName(chair.transform.root.gameObject)} at {Point(chair.m_attachPoint.position)} ({_attachBool})");
+        }
+
+        /// <summary>
+        /// Plays an outside clip (ct_anim) and places the body by the clip's fit (animations/fits.json): a seat clip on the
+        /// nearest free chair or bench's sit point, a wall clip against the wall nearest the point (behind the facing,
+        /// when given), and any other clip where the point is. The feet of a fitted clip stay on the ground.
+        /// </summary>
+        private void PlayClip(StageAction action)
+        {
+            AnimationClip clip = AnimCommands.Clip(action.Clip);
+            ClipFit? fit = ClipFit.Find(clip.name);
+            bool contact = fit != null && fit.Contact != "none";
+            Vector3? facing = action.Toward != null ? action.Toward.Ground() - Position : action.Facing is float f ? StagedActor.Compass(f) : null;
+            _speed = 0f;
+            _animator.SetFloat(ForwardSpeed, 0f);
+            _clip = _animator.GetComponent<CustomAnimation>() ?? _animator.gameObject.AddComponent<CustomAnimation>();
+            _clip.Play(clip, action.Speed, contact ? 0f : action.Fade ?? 0.3f, action.Root && !contact, true, fit);
+            string result;
+            try
+            {
+                switch (fit?.Contact)
+                {
+                    case "seat":
+                        result = AnimFitter.Seat(transform, _clip, TakeChair(Near(action.At)), fit);
+                        break;
+                    case "wall":
+                        result = AnimFitter.Wall(transform, _clip, Near(action.At), facing, fit);
+                        break;
+                    default:
+                        if (action.At != null) transform.position = Settle(action.At.Ground());
+                        if (Flat(facing) is Vector3 flat) transform.rotation = Quaternion.LookRotation(flat);
+                        result = fit != null ? AnimFitter.Stand(transform, _clip) : $"no fit: the clip plays where the actor stands (ct_anim fit {clip.name})";
+                        break;
+                }
+            }
+            catch
+            {
+                _clip.Stop(0f);
+                ReleaseChair();
+                throw;
+            }
+            _look = transform.forward;
+            _clip.FitResult = result;
+            StageRunner.Instance?.Log(this, $"plays {clip.name} at {Point(Position)}: {result}");
+        }
+
+        /// <summary>Puts the body on the floor where it is (a seat clip's body is lifted onto the seat).</summary>
+        private void StandUp()
+        {
+            Vector3 at = transform.position;
+            transform.position = new Vector3(at.x, Floor(at, at.y + 0.1f) ?? at.y, at.z);
         }
 
         private void ReleaseChair()
@@ -651,6 +723,16 @@ namespace cameraTools.Staging
                         _nextPoke = Time.time + 0.5f;
                     }
                     break;
+                case FigureMode.Anim:
+                    // The clip and its fit hold the body; when the clip was stopped (ct_anim stop), the body stands where it is.
+                    if (_clip == null || _clip.Clip == null)
+                    {
+                        StandUp();
+                        ReleaseChair();
+                        Behaviour = null;
+                        Mode = FigureMode.Hold;
+                    }
+                    break;
                 case FigureMode.Emote:
                     Turn(_look, dt);
                     if (_emoteLoop && Time.time > _emoteAt + 0.5f && !_animator.IsInTransition(0) && _animator.GetCurrentAnimatorStateInfo(0).tagHash != EmoteTag)
@@ -831,6 +913,7 @@ namespace cameraTools.Staging
                 FigureMode.Sit when _chair != null => $" seat={Utils.GetPrefabName(_chair.transform.root.gameObject)}",
                 FigureMode.Craft when _station != null => $" station={Utils.GetPrefabName(_station.gameObject)}",
                 FigureMode.Emote => $" emote={_emote}{(_emoteLoop ? " loop" : "")}",
+                FigureMode.Anim when _clip?.Clip != null => $" clip={_clip.Clip.name}{(_clip.Fit != null ? " contact=" + _clip.Fit.Contact : "")}",
                 _ => ""
             };
             string gear = string.Join(",", Gear());

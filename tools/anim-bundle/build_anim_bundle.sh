@@ -3,7 +3,8 @@
 # Usage: build_anim_bundle.sh <bundle name> <output folder> <file.fbx>...
 # Makes a throwaway Unity project in a temporary folder, runs Unity in batch mode (no window) and deletes the
 # project afterwards. Each clip is named after its FBX file (spaces become underscores, lower case).
-# Copy <output folder>/<bundle name> to BepInEx/config/cameraTools/animations/ in the game profile.
+# Copy <output folder>/<bundle name> to BepInEx/config/cameraTools/animations/ in the game profile, with fits.json
+# from this folder (how each clip touches a seat or a wall: ct_anim fit).
 set -euo pipefail
 if [ $# -lt 3 ]; then echo "Usage: $0 <bundle name> <output folder> <file.fbx>..." >&2; exit 2; fi
 bundle="$1"; output="$(mkdir -p "$2" && cd "$2" && pwd)"; shift 2
