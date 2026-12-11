@@ -21,11 +21,13 @@ namespace cameraTools
         {
             "ct_anim load <bundle> - load the animation clips in an asset bundle file; a bare name is read from BepInEx/config/cameraTools/animations/.",
             "ct_anim list - loaded clips with length, humanoid flag and loop flag.",
-            "ct_anim play <clip> [target=player|<fake player id>|<object name>] [speed=1] [fade=0.3] [root=on|off] [ik=on|off] - play a clip on the character (this client only; replays record it). root=on moves the character by the clip's own root motion (walks); ik=on keeps the game's foot and look IK.",
+            "ct_anim play <clip> [target=player|<fake player id>|<object name>] [speed=1] [fade=0.3] [root=on|off] [ik=on|off] [prop=<prefab>|none] - play a clip on the character (this client only; replays record it). root=on moves the character by the clip's own root motion (walks); ik=on keeps the game's foot and look IK; prop puts that object in the hands instead of the clip's own prop (fits.json).",
             "ct_anim stop [target] [fade=0.3] - give the character back to its own animations. ct_anim status - what plays where.",
             "ct_anim fit <clip> [contact=seat|wall|none] [forward=m] [side=m] [sink=m] [gap=m] [feet=on|off] [foot_reach=m] - show or change how the clip touches the world (animations/fits.json).",
             "  A fitted clip plays on a fake player with ct_stage do <id> anim clip=<clip> [at=<near point>] [facing=deg]: seat sits on the nearest free chair or bench's sit point, wall leans on the wall behind, and the feet stay on the ground.",
-            "ct_anim check [target] - the posed body against the world now: each sole's height above the ground, the gap to the wall behind (wall clips) and to the seat under the hips (seat clips) (metres; below 0 is inside)."
+            "ct_anim fit <clip> prop=<prefab>|none [prop_hand=both|right|left] [prop_from=s] [prop_to=s] [prop_size=m] [prop_forward=m] [prop_up=m] [prop_side=m] [prop_turn=deg] [prop_tilt=deg] - the object the hands hold. both: between the palms, as wide as the gap they leave (or prop_size); right/left: on that palm, prop_size its largest side (0.25 m).",
+            "  Before prop_from and after prop_to (seconds of the clip; 0 is its end) the prop rests on the surface under the hands, so the clip picks it up or puts it down; with no surface within 0.6 m the hands keep it.",
+            "ct_anim check [target] - the posed body against the world now: each sole's height above the ground, the gap to the wall behind (wall clips), to the seat under the hips (seat clips) and from each palm to a prop in both hands (metres; below 0 is inside)."
         };
 
         private static readonly Dictionary<string, AnimationClip> Clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
@@ -36,7 +38,7 @@ namespace cameraTools
 
         internal static void Register()
         {
-            new Terminal.ConsoleCommand("ct_anim", "Outside animation clips: ct_anim load <bundle> | list | play <clip> [target=] [speed=] [fade=] [root=] [ik=] | stop [target] | status | fit <clip> [key=value] | check [target]", args =>
+            new Terminal.ConsoleCommand("ct_anim", "Outside animation clips: ct_anim load <bundle> | list | play <clip> [target=] [speed=] [fade=] [root=] [ik=] [prop=] | stop [target] | status | fit <clip> [key=value] | check [target]", args =>
             {
                 try { args.Context.AddString("OK: " + Run(args)); }
                 catch (Exception error) { args.Context.AddString(CommandText.Error(error)); }
@@ -60,7 +62,9 @@ namespace cameraTools
                 {
                     string target = args.Length > 2 && !args[2].Contains("=") ? args[2] : Get(keys, "target", "player");
                     Animator animator = Target(target);
-                    return $"check {animator.transform.root.name}: " + AnimFitter.Check(animator.transform.root, animator, animator.GetComponent<CustomAnimation>()?.Fit?.Contact);
+                    CustomAnimation? playing = animator.GetComponent<CustomAnimation>();
+                    string prop = playing?.Prop != null ? " " + playing.Prop.Check() : "";
+                    return $"check {animator.transform.root.name}: " + AnimFitter.Check(animator.transform.root, animator, playing?.Fit?.Contact) + prop;
                 }
                 case "list":
                     return Clips.Count == 0 ? "clips=0" : $"clips={Clips.Count} " + string.Join(" ", Clips.Values.Select(c =>
@@ -74,9 +78,11 @@ namespace cameraTools
                     float fade = keys.ContainsKey("fade") ? CommandText.Number(keys["fade"], 0f, 5f, "fade") : 0.3f;
                     bool root = CommandText.Switch(Get(keys, "root", "off"), false);
                     bool ik = CommandText.Switch(Get(keys, "ik", "on"), true);
+                    PropFit? prop = PropFit.Choose(ClipFit.Find(clip.name), keys.TryGetValue("prop", out string asked) ? asked : "");
                     CustomAnimation player = animator.GetComponent<CustomAnimation>() ?? animator.gameObject.AddComponent<CustomAnimation>();
-                    player.Play(clip, speed, fade, root, ik);
-                    return $"playing={clip.name} on={animator.transform.root.name} speed={speed.ToString(CultureInfo.InvariantCulture)} root={root} ik={ik}";
+                    player.Play(clip, speed, fade, root, ik, null, prop);
+                    return $"playing={clip.name} on={animator.transform.root.name} speed={speed.ToString(CultureInfo.InvariantCulture)} root={root} ik={ik}" +
+                           (player.Prop != null ? " " + player.Prop.Result : "");
                 }
                 case "stop":
                 {
@@ -173,12 +179,18 @@ namespace cameraTools
         private PlayableGraph _graph;
         private AnimationPlayableOutput _output;
         private AnimationClipPlayable _playable;
+        private HandProp? _prop;
         private float _weight;
         private float _target;
         private float _fadeSpeed;
         private bool _root;
 
         internal AnimationClip? Clip { get; private set; }
+        /// <summary>The object the hands hold while the clip plays.</summary>
+        internal HandProp? Prop => _prop;
+        /// <summary>The time in the clip now: a looping clip starts again at 0, a one-shot clip stays at its end.</summary>
+        internal double ClipTime => !_graph.IsValid() || Clip == null || Clip.length <= 0f ? 0.0
+            : Clip.isLooping ? _playable.GetTime() % Clip.length : Math.Min(_playable.GetTime(), Clip.length);
         /// <summary>The clip's contact entry (fits.json) while it plays fitted: its feet are held on the ground.</summary>
         internal ClipFit? Fit { get; private set; }
         /// <summary>What the fit measured and moved, for the log and ct_anim status.</summary>
@@ -197,7 +209,7 @@ namespace cameraTools
             _figure = GetComponentInParent<Staging.StagedFigure>()?.transform;
         }
 
-        internal void Play(AnimationClip clip, float speed, float fade, bool root, bool ik, ClipFit? fit = null)
+        internal void Play(AnimationClip clip, float speed, float fade, bool root, bool ik, ClipFit? fit = null, PropFit? prop = null)
         {
             DestroyGraph();
             Clip = clip;
@@ -217,6 +229,13 @@ namespace cameraTools
             _fadeSpeed = fade > 0f ? 1f / fade : float.MaxValue;
             _output.SetWeight(_weight);
             _graph.Play();
+            if (prop == null) return;
+            try { _prop = HandProp.Attach(this, _animator, prop); }
+            catch
+            {
+                DestroyGraph();
+                throw;
+            }
         }
 
         internal void Stop(float fade)
@@ -226,9 +245,10 @@ namespace cameraTools
             if (fade <= 0f) DestroyGraph();
         }
 
-        internal string Describe() => string.Format(CultureInfo.InvariantCulture, "{0}:{1}@{2:F2}s(weight={3:F2} root={4}{5})",
+        internal string Describe() => string.Format(CultureInfo.InvariantCulture, "{0}:{1}@{2:F2}s(weight={3:F2} root={4}{5}{6})",
             transform.root.name, Clip != null ? Clip.name : "-", _graph.IsValid() ? _playable.GetTime() : 0.0, _weight, _root,
-            Fit != null ? " contact=" + Fit.Contact + (FitResult.Length > 0 ? " " + FitResult : "") : "");
+            Fit != null ? " contact=" + Fit.Contact + (FitResult.Length > 0 ? " " + FitResult : "") : "",
+            _prop != null ? $" {_prop.Result} held_now={_prop.Held}" : "");
 
         /// <summary>
         /// The body posed at <paramref name="count"/> times spread over the clip (one: the current time), each read from
@@ -238,20 +258,34 @@ namespace cameraTools
         {
             if (!_graph.IsValid() || Clip == null) throw new InvalidOperationException("No clip plays");
             double time = _playable.GetTime();
-            List<Pose> poses = new();
+            float length = Clip.length;
+            return Sample(Enumerable.Range(0, count).Select(i => count == 1 ? time : (double)length * i / count), () => Pose.Read(_animator));
+        }
+
+        /// <summary>Poses the body at each clip time and reads it; the clip's time and weight are put back afterwards.</summary>
+        internal List<T> Sample<T>(IEnumerable<double> times, Func<T> read)
+        {
+            if (!_graph.IsValid() || Clip == null) throw new InvalidOperationException("No clip plays");
+            double time = _playable.GetTime();
+            List<T> results = new();
             _sampling = true;
-            for (int i = 0; i < count; i++)
+            try
             {
-                double at = count == 1 ? time : Clip.length * i / count;
-                _playable.SetTime(at);
-                _output.SetWeight(1f);
-                _graph.Evaluate(0f);
-                poses.Add(Pose.Read(_animator));
+                foreach (double at in times)
+                {
+                    _playable.SetTime(at);
+                    _output.SetWeight(1f);
+                    _graph.Evaluate(0f);
+                    results.Add(read());
+                }
             }
-            _playable.SetTime(time);
-            _output.SetWeight(_weight);
-            _sampling = false;
-            return poses;
+            finally
+            {
+                _playable.SetTime(time);
+                _output.SetWeight(_weight);
+                _sampling = false;
+            }
+            return results;
         }
 
         /// <summary>
@@ -312,6 +346,8 @@ namespace cameraTools
         private void DestroyGraph()
         {
             if (_graph.IsValid()) _graph.Destroy();
+            _prop?.Discard();
+            _prop = null;
             Clip = null;
             Fit = null;
             Feet = null;

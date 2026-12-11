@@ -123,7 +123,19 @@
     "sink": 0.0,
     "gap": 0.01,
     "feet": true,
-    "foot_reach": 0.25
+    "foot_reach": 0.25,
+    "prop": {
+      "item": "CargoCrate",
+      "hand": "both",
+      "from": 0.0,
+      "to": 0.0,
+      "size": 0.0,
+      "forward": 0.0,
+      "up": 0.0,
+      "side": 0.0,
+      "turn": 0.0,
+      "tilt": 0.0
+    }
   },
   "kneeling_pointing": {
     "contact": "none",
@@ -141,7 +153,19 @@
     "sink": 0.03,
     "gap": 0.01,
     "feet": false,
-    "foot_reach": 0.25
+    "foot_reach": 0.25,
+    "prop": {
+      "item": "CargoCrate",
+      "hand": "both",
+      "from": 1.5,
+      "to": 0.0,
+      "size": 0.0,
+      "forward": 0.0,
+      "up": 0.0,
+      "side": 0.0,
+      "turn": 0.0,
+      "tilt": 0.0
+    }
   },
   "nervously_look_around": {
     "contact": "none",
@@ -159,7 +183,19 @@
     "sink": 0.0,
     "gap": 0.01,
     "feet": true,
-    "foot_reach": 0.25
+    "foot_reach": 0.25,
+    "prop": {
+      "item": "Tankard",
+      "hand": "right",
+      "from": 1.55,
+      "to": 0.0,
+      "size": 0.2,
+      "forward": 0.0,
+      "up": 0.0,
+      "side": 0.0,
+      "turn": 0.0,
+      "tilt": 0.0
+    }
   },
   "pointing_forward": {
     "contact": "none",
