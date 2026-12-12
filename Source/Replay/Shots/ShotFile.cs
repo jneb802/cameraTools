@@ -644,6 +644,8 @@ namespace cameraTools.Replay.Shots
                     ? Point(look)
                     : new JObject { ["actor"] = rig.Target, ["height"] = rig.LookHeight },
                 fov = rig.Fov,
+                // An explicit 0: a key with no roll takes the roll of the key before it, so a hand-keyed roll would carry into the rig.
+                roll = 0f,
                 ease = "linear"
             };
             return key;
@@ -657,6 +659,7 @@ namespace cameraTools.Replay.Shots
             position = new JArray(pose.Position.x, pose.Position.y, pose.Position.z),
             lookAt = new JArray(pose.Look.x, pose.Look.y, pose.Look.z),
             fov = fov,
+            roll = 0f,
             ease = "linear"
         };
 
