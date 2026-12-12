@@ -182,6 +182,10 @@ namespace cameraTools.Replay.Shots
             return chosen;
         }
 
+        /// <summary>A camera that turns its heading faster than this (degrees a second) is reported as fast_turn: viewers feel
+        /// a fast pan, and a drone that keeps turning makes them a little sick (odin#540).</summary>
+        internal const float TurnLimit = 30f;
+
         internal static ShotAnalysis Analyse(ShotEvaluator evaluator, float aspect, CheckSettings settings, CanopyIndex canopies)
         {
             ShotAnalysis analysis = new();
@@ -196,6 +200,7 @@ namespace cameraTools.Replay.Shots
             int hidden = 0, measuredSteps = 0;
             float momentGap = float.MaxValue;
             FrameMeasure? momentFrame = null;
+            float? lastClock = null, lastHeading = null;
             foreach (CameraFrame step in steps)
             {
                 float time = step.Time;
@@ -205,7 +210,18 @@ namespace cameraTools.Replay.Shots
                     string? reject = HardReject(step, framing, bodies, settings);
                     if (reject != null) { analysis.Rejected = $"{reject} at {time:F2}s"; return analysis; }
                 }
-                else if (settings.Legacy) Legacy(step, evaluator, framing, bodies, deaths, ranges, canopies);
+                else if (settings.Legacy)
+                {
+                    Legacy(step, evaluator, framing, bodies, deaths, ranges, canopies);
+                    float clock = step.Time + step.Frozen, heading = step.Rotation.eulerAngles.y;
+                    if (lastClock is float before && lastHeading is float was && clock > before + 1e-4f)
+                    {
+                        float rate = Mathf.Abs(Mathf.DeltaAngle(was, heading)) / (clock - before);
+                        if (rate > TurnLimit) ranges.Mark("fast_turn", "", time, $"camera heading turns faster than {TurnLimit:F0} degrees a second");
+                    }
+                    lastClock = clock;
+                    lastHeading = heading;
+                }
                 if (framing.SubjectTrack == null) { ranges.Step(); continue; }
                 FrameMeasure frame = framing.Measure(time, step.Position, step.Rotation, step.Fov);
                 analysis.Steps.Add(frame);

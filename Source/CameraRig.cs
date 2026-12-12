@@ -43,6 +43,11 @@ namespace cameraTools
         public float Lag = 0.8f;
         /// <summary>trail: metres ahead of the subject's face that the camera aims at, so the frame shows where it looks.</summary>
         public float LookAhead = 2f;
+        /// <summary>trail: what the camera swings behind: "facing" (the subject's body, so it turns when the walker turns to
+        /// look at something) or "path" (the walking direction; while the subject stands still the camera holds its heading).</summary>
+        public string Heading = "facing";
+        /// <summary>trail: the fastest the camera may turn, degrees a second (0: no limit).</summary>
+        public float MaxTurn;
         /// <summary>fpv: the pilot's yaw swing, degrees each side of the flight's look direction (0 holds the look steady).</summary>
         public float Weave;
         /// <summary>fpv: full left-right swings over the rig's length.</summary>
@@ -88,6 +93,8 @@ namespace cameraTools
             rig.Weaves = json.Value<float?>("weaves") ?? rig.Weaves;
             rig.Lag = json.Value<float?>("lag") ?? rig.Lag;
             rig.LookAhead = json.Value<float?>("look_ahead") ?? rig.LookAhead;
+            rig.Heading = json.Value<string?>("heading") ?? rig.Heading;
+            rig.MaxTurn = json.Value<float?>("max_turn") ?? rig.MaxTurn;
             rig.Angle = json.Value<float?>("angle") ?? rig.Angle;
             rig.Distance = json.Value<float?>("distance") ?? json.Value<float?>("radius") ?? rig.Distance;
             rig.Height = json.Value<float?>("height") ?? rig.Height;
@@ -148,6 +155,9 @@ namespace cameraTools
             if (Kind == "static" && Position == null && Distance <= 0f) throw new ArgumentException("A static rig needs a position or a distance");
             if (Kind == "trail" && TargetPoint != null) throw new ArgumentException("A trail rig follows an actor, not a point");
             if (Lag < 0.05f || Lag > 10f) throw new ArgumentException($"lag {Lag} must be from 0.05 to 10 seconds");
+            if (Heading != "facing" && Heading != "path") throw new ArgumentException($"heading {Heading} must be facing or path");
+            if ((Heading != "facing" || MaxTurn != 0f) && Kind != "trail") throw new ArgumentException($"heading and max_turn are trail options, not {Kind}");
+            if (MaxTurn < 0f || MaxTurn > 720f) throw new ArgumentException($"max_turn {MaxTurn} must be from 0 to 720 degrees a second");
             if (Blend < 0f || Blend > 30f) throw new ArgumentException($"blend {Blend} must be from 0 to 30 seconds");
             if (Blend > 0f && Cut) throw new ArgumentException($"Rig {Kind} at {At} has blend and cut; a blend joins two rigs, a cut jumps");
             if (Blend > 0f && Seconds is float length && Blend > length) throw new ArgumentException($"Rig {Kind} at {At} blends for {Blend} s, longer than its {length} s");
@@ -271,9 +281,10 @@ namespace cameraTools
 
     /// <summary>
     /// The trail rig: a walking-tour camera behind and above the subject, like a game's third-person camera. It swings
-    /// behind the subject's facing over <see cref="RigSpec.Lag"/> seconds, so when the walker stops and turns to look at
-    /// something the camera comes round to show it, and at a dead end it swings round as the walker turns back. It aims
-    /// <see cref="RigSpec.LookAhead"/> metres in front of the subject's face. When a wall, a ceiling or a door frame is
+    /// behind the subject over <see cref="RigSpec.Lag"/> seconds: behind its facing (<see cref="RigSpec.Heading"/> facing,
+    /// so the camera comes round when the walker turns to look at something), or behind its walking direction (path, so
+    /// the camera holds its heading while the walker stands), never faster than <see cref="RigSpec.MaxTurn"/>. It aims
+    /// <see cref="RigSpec.LookAhead"/> metres ahead along its heading. When a wall, a ceiling or a door frame is
     /// between the subject's head and the camera, the camera moves in to just in front of it at once and eases back out
     /// at <see cref="ReleaseSpeed"/>, so it never looks through a wall. Shots step it every 0.05 s from the rig's start, so
     /// the same recording gives the same camera every time; the live ct_rig steps it every frame.
@@ -283,8 +294,11 @@ namespace cameraTools
         private const float SphereRadius = 0.25f;
         private const float MinDistance = 0.7f;
         private const float ReleaseSpeed = 1.2f;
+        /// <summary>heading path: slower than this (m/s) the subject counts as standing, and the camera holds its heading.</summary>
+        private const float MovingSpeed = 0.4f;
         private readonly RigSpec _rig;
         private float? _yaw;
+        private Vector3? _lastFeet;
         private float _distance;
 
         public TrailFollower(RigSpec rig)
@@ -297,11 +311,26 @@ namespace cameraTools
 
         public (Vector3 Position, Vector3 Look) Step(float dt, Vector3 feet, float facing, float bodyHeight)
         {
-            _yaw = _yaw is float yaw ? yaw + Mathf.DeltaAngle(yaw, facing) * (1f - Mathf.Exp(-Mathf.Max(0f, dt) / _rig.Lag)) : facing;
+            float step = Mathf.Max(0f, dt);
+            float wanted = facing;
+            if (_rig.Heading == "path" && _yaw is float held)
+            {
+                Vector3 move = feet - (_lastFeet ?? feet);
+                move.y = 0f;
+                wanted = step > 0f && move.magnitude / step >= MovingSpeed ? Mathf.Atan2(move.x, move.z) * Mathf.Rad2Deg : held;
+            }
+            _lastFeet = feet;
+            if (_yaw is float yaw)
+            {
+                float turn = Mathf.DeltaAngle(yaw, wanted) * (1f - Mathf.Exp(-step / _rig.Lag));
+                if (_rig.MaxTurn > 0f) turn = Mathf.Clamp(turn, -_rig.MaxTurn * step, _rig.MaxTurn * step);
+                _yaw = yaw + turn;
+            }
+            else _yaw = facing;
             Vector3 forward = Quaternion.Euler(0f, _yaw.Value, 0f) * Vector3.forward;
             Vector3 head = feet + Vector3.up * bodyHeight * _rig.LookHeight;
-            Vector3 wanted = feet + Vector3.up * _rig.Height - forward * _rig.Distance;
-            Vector3 back = wanted - head;
+            Vector3 behind = feet + Vector3.up * _rig.Height - forward * _rig.Distance;
+            Vector3 back = behind - head;
             float reach = back.magnitude;
             float clear = reach;
             if (reach > 0.01f && Physics.SphereCast(head, SphereRadius, back / reach, out RaycastHit hit, reach, Replay.Shots.Framing.SolidMask, QueryTriggerInteraction.Ignore))
