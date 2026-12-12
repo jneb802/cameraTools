@@ -117,19 +117,19 @@ namespace cameraTools
                 _blendFrom = rig.Blend > 0f ? _run : null;
                 _run = new LiveRun(rig, end);
             }
-            (Vector3 position, Vector3 look, float roll) = _run.Pose(_rigClock, Time.deltaTime);
+            (Vector3 position, Vector3 look) = _run.Pose(_rigClock, Time.deltaTime);
             float? fov = rig.Fov;
             if (_blendFrom != null && _rigClock < rig.At + rig.Blend)
             {
                 float w = (_rigClock - rig.At) / rig.Blend;
-                (position, look, roll) = RigSpec.Mix(_blendFrom.Pose(_rigClock, Time.deltaTime), (position, look, roll), w);
+                (position, look) = RigSpec.Mix(_blendFrom.Pose(_rigClock, Time.deltaTime), (position, look), w);
                 if (_blendFrom.Rig.Fov is float from && fov is float to) fov = Mathf.Lerp(from, to, w);
                 else fov ??= _blendFrom.Rig.Fov;
             }
             else _blendFrom = null;
             if (fov is float value) camera.m_fov = value;
             Vector3 direction = look - position;
-            Quaternion rotation = Quaternion.LookRotation(direction.sqrMagnitude > 1e-4f ? direction.normalized : camera.transform.forward, Vector3.up) * Quaternion.Euler(0f, 0f, roll);
+            Quaternion rotation = Quaternion.LookRotation(direction.sqrMagnitude > 1e-4f ? direction.normalized : camera.transform.forward, Vector3.up);
             ApplyFreeFlyTransform(camera, position, rotation);
         }
 
@@ -139,7 +139,7 @@ namespace cameraTools
             private readonly Vector3 _startPosition;
             private readonly float _startYaw;
             private readonly TrailFollower? _trail;
-            private (Vector3 Position, Vector3 Look, float Roll) _last;
+            private (Vector3 Position, Vector3 Look) _last;
             public readonly RigSpec Rig;
             public readonly float End;
 
@@ -152,14 +152,13 @@ namespace cameraTools
             }
 
             /// <summary>The camera at live clock time <paramref name="clock"/>, held where it ended after <see cref="End"/>.</summary>
-            public (Vector3 Position, Vector3 Look, float Roll) Pose(float clock, float dt)
+            public (Vector3 Position, Vector3 Look) Pose(float clock, float dt)
             {
                 if (clock > End) return _last;
                 (Vector3 subject, float yaw, float height) = LiveSubject(Rig);
                 if (_trail != null)
                 {
-                    (Vector3 position, Vector3 look) = _trail.Step(dt, subject, yaw, height);
-                    return _last = (position, look, 0f);
+                    return _last = _trail.Step(dt, subject, yaw, height);
                 }
                 return _last = Rig.Pose((clock - Rig.At) / (End - Rig.At), subject, height, _startPosition, _startYaw, yaw);
             }

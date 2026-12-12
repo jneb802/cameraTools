@@ -157,9 +157,10 @@ namespace cameraTools
         /// <summary>
         /// The camera for this rig at progress u (0 to 1, before easing) with the subject at <paramref name="subject"/> now.
         /// <paramref name="startPosition"/> and <paramref name="startYaw"/> are the subject's place and facing when the rig
-        /// started; <paramref name="yawNow"/> its facing now. Returns the camera position, the look point and the roll.
+        /// started; <paramref name="yawNow"/> its facing now. Returns the camera position and the look point. No rig rolls the camera:
+        /// the horizon stays level (odin#540).
         /// </summary>
-        public (Vector3 Position, Vector3 Look, float Roll) Pose(float u, Vector3 subject, float bodyHeight, Vector3 startPosition, float startYaw, float yawNow)
+        public (Vector3 Position, Vector3 Look) Pose(float u, Vector3 subject, float bodyHeight, Vector3 startPosition, float startYaw, float yawNow)
         {
             float e = CreativeZoneCameraController.ApplyEasePublic(Mathf.Clamp01(u), CreativeZoneCameraController.ParseEase(Ease));
             Vector3 look = subject + Vector3.up * bodyHeight * LookHeight;
@@ -167,19 +168,19 @@ namespace cameraTools
             switch (Kind)
             {
                 case "static":
-                    return (Position ?? startPosition + Bearing(Angle) * Distance + Vector3.up * Height, look, 0f);
+                    return (Position ?? startPosition + Bearing(Angle) * Distance + Vector3.up * Height, look);
                 case "follow":
                 {
                     Vector3 offset = WorldFrame ? Offset : Quaternion.Euler(0f, yawNow, 0f) * Offset;
-                    return (subject + offset, look, 0f);
+                    return (subject + offset, look);
                 }
                 case "orbit":
-                    return (subject + Bearing(Angle + Turn * e) * Distance + Vector3.up * Height, look, 0f);
+                    return (subject + Bearing(Angle + Turn * e) * Distance + Vector3.up * Height, look);
                 case "push":
                 case "pull":
-                    return (subject + Bearing(Angle) * Mathf.Lerp(From, To, e) + Vector3.up * Height, look, 0f);
+                    return (subject + Bearing(Angle) * Mathf.Lerp(From, To, e) + Vector3.up * Height, look);
                 case "crane":
-                    return (subject + Bearing(Angle) * Distance + Vector3.up * Mathf.Lerp(From, To, e), look, 0f);
+                    return (subject + Bearing(Angle) * Distance + Vector3.up * Mathf.Lerp(From, To, e), look);
                 case "trail":
                     throw new InvalidOperationException("A trail rig keeps state between frames; step a TrailFollower instead of Pose");
                 case "fpv":
@@ -190,22 +191,6 @@ namespace cameraTools
                     Vector3 here = Spline(Points, e, origin);
                     Vector3 ahead = Spline(Points, Mathf.Min(1f, e + 0.04f), origin);
                     Vector3 travel = ahead - here;
-                    float roll = 0f;
-                    // Bank into turns like a drone: roll follows how fast the heading turns, at most 20 degrees. Only level
-                    // flight banks: in a climb or a drop the heading of the small level part of the travel is noise, and a
-                    // straight rise would roll from side to side.
-                    if (Points.Count > 2)
-                    {
-                        Vector3 incoming = here - Spline(Points, Mathf.Max(0f, e - 0.04f), origin);
-                        Vector2 before = new(incoming.x, incoming.z);
-                        Vector2 after = new(travel.x, travel.z);
-                        if (before.sqrMagnitude > 1e-6f && after.sqrMagnitude > 1e-6f)
-                        {
-                            float level = Mathf.Min(before.magnitude / incoming.magnitude, after.magnitude / travel.magnitude);
-                            float turn = Mathf.Atan2(before.y * after.x - before.x * after.y, Vector2.Dot(before, after));
-                            roll = Mathf.Clamp(-turn * Mathf.Rad2Deg * 2f, -20f, 20f) * Mathf.InverseLerp(0.3f, 0.8f, level);
-                        }
-                    }
                     Vector3 position = origin + here;
                     if (!WorldFrame)
                     {
@@ -216,12 +201,11 @@ namespace cameraTools
                     Vector3 target = LookAlongPath && travel.sqrMagnitude > 1e-6f ? position + travel.normalized * 10f : look;
                     if (Weave > 0f)
                     {
-                        // The pilot yaws the drone left and right while it flies; it banks a little into each swing.
+                        // The pilot yaws the drone left and right while it flies.
                         float phase = 2f * Mathf.PI * Weaves * e;
                         target = position + Quaternion.Euler(0f, Weave * Mathf.Sin(phase), 0f) * (target - position);
-                        roll = Mathf.Clamp(roll - Weave * 0.35f * Mathf.Cos(phase), -25f, 25f);
                     }
-                    return (position, target, roll);
+                    return (position, target);
                 }
             }
             throw new ArgumentException($"Rig '{Kind}' is unknown");
@@ -233,17 +217,17 @@ namespace cameraTools
         /// (the short way round) and by pitch on their own: a turn along the arc between two look directions passes near
         /// straight down when the two headings are far apart, and the picture then spins round its centre.
         /// </summary>
-        public static (Vector3 Position, Vector3 Look, float Roll) Mix((Vector3 Position, Vector3 Look, float Roll) from, (Vector3 Position, Vector3 Look, float Roll) to, float w)
+        public static (Vector3 Position, Vector3 Look) Mix((Vector3 Position, Vector3 Look) from, (Vector3 Position, Vector3 Look) to, float w)
         {
             float e = CreativeZoneCameraController.ApplyEasePublic(Mathf.Clamp01(w), CreativeZoneCameraController.MoveEase.EaseInOut);
             Vector3 position = Vector3.Lerp(from.Position, to.Position, e);
             Vector3 fromLook = from.Look - from.Position, toLook = to.Look - to.Position;
-            if (fromLook.sqrMagnitude < 1e-6f || toLook.sqrMagnitude < 1e-6f) return (position, Vector3.Lerp(from.Look, to.Look, e), Mathf.Lerp(from.Roll, to.Roll, e));
+            if (fromLook.sqrMagnitude < 1e-6f || toLook.sqrMagnitude < 1e-6f) return (position, Vector3.Lerp(from.Look, to.Look, e));
             (float fromYaw, float fromPitch) = Aim(fromLook);
             (float toYaw, float toPitch) = Aim(toLook);
             Quaternion aim = Quaternion.Euler(-Mathf.Lerp(fromPitch, toPitch, e), fromYaw + Mathf.DeltaAngle(fromYaw, toYaw) * e, 0f);
             Vector3 look = aim * Vector3.forward * Mathf.Lerp(fromLook.magnitude, toLook.magnitude, e);
-            return (position, position + look, Mathf.Lerp(from.Roll, to.Roll, e));
+            return (position, position + look);
         }
 
         /// <summary>Heading (degrees clockwise from +z) and pitch (degrees up from level) of a look direction.</summary>

@@ -552,7 +552,7 @@ namespace cameraTools.Replay.Shots
                     if (i == count && handover) continue;
                     float clock = i == count ? keyEnd : rig.At + i * Step;
                     (float time, float frozen) = evaluator.FromClock(clock);
-                    (Vector3 Position, Vector3 Look, float Roll) pose = run.Sample(clock);
+                    (Vector3 Position, Vector3 Look) pose = run.Sample(clock);
                     if (previous != null && clock < rig.At + rig.Blend)
                     {
                         float w = (clock - rig.At) / rig.Blend;
@@ -560,7 +560,7 @@ namespace cameraTools.Replay.Shots
                         float? fov = previous.Rig.Fov is float a && rig.Fov is float b ? Mathf.Lerp(a, b, w) : rig.Fov ?? previous.Rig.Fov;
                         keys.Add(WorldKey(time, frozen, evaluator, pose, fov));
                     }
-                    else keys.Add(Key(rig, time, frozen, evaluator, pose.Position, run.SubjectAt(time), pose.Look, pose.Roll));
+                    else keys.Add(Key(rig, time, frozen, evaluator, pose.Position, run.SubjectAt(time), pose.Look));
                 }
                 previous = run;
             }
@@ -578,7 +578,7 @@ namespace cameraTools.Replay.Shots
             private readonly float _startYaw, _height;
             private readonly TrailFollower? _trail;
             private float _trailClock;
-            private (Vector3 Position, Vector3 Look, float Roll) _last;
+            private (Vector3 Position, Vector3 Look) _last;
             public readonly RigSpec Rig;
             public readonly float End;
 
@@ -595,14 +595,13 @@ namespace cameraTools.Replay.Shots
 
             public Vector3 SubjectAt(float time) => Subject(_evaluator, Rig, time).Position;
 
-            public (Vector3 Position, Vector3 Look, float Roll) Sample(float clock)
+            public (Vector3 Position, Vector3 Look) Sample(float clock)
             {
                 clock = Mathf.Min(clock, End);
                 if (_trail != null)
                 {
                     if (clock < _trailClock - 1e-4f) return _last;
-                    (Vector3 position, Vector3 look) = StepTrail(_evaluator, Rig, _trail, ref _trailClock, clock, _height);
-                    return _last = (position, look, 0f);
+                    return _last = StepTrail(_evaluator, Rig, _trail, ref _trailClock, clock, _height);
                 }
                 (float time, _) = _evaluator.FromClock(clock);
                 (Vector3 subject, float yawNow, _) = Subject(_evaluator, Rig, time);
@@ -631,7 +630,7 @@ namespace cameraTools.Replay.Shots
         internal const float TrailStep = 0.05f;
 
         /// <summary>A key whose position moves with the subject, so the camera keeps the rig's spacing between keys too.</summary>
-        private static CameraKey Key(RigSpec rig, float time, float frozen, ShotEvaluator evaluator, Vector3 position, Vector3 subject, Vector3 look, float roll)
+        private static CameraKey Key(RigSpec rig, float time, float frozen, ShotEvaluator evaluator, Vector3 position, Vector3 subject, Vector3 look)
         {
             // A trail camera stays where it is while the subject turns, so its keys are world points.
             bool actor = rig.TargetPoint == null && rig.Kind != "static" && rig.Kind != "trail" && !(rig.Kind == "fpv" && rig.WorldFrame);
@@ -645,21 +644,22 @@ namespace cameraTools.Replay.Shots
                     ? Point(look)
                     : new JObject { ["actor"] = rig.Target, ["height"] = rig.LookHeight },
                 fov = rig.Fov,
-                roll = Mathf.Abs(roll) > 0.01f ? roll : null,
+                // An explicit 0: a key with no roll takes the roll of the key before it, so a hand-keyed roll would carry into the rig.
+                roll = 0f,
                 ease = "linear"
             };
             return key;
         }
 
         /// <summary>A key during a blend: both rigs move, so the key holds the mixed camera as world points.</summary>
-        private static CameraKey WorldKey(float time, float frozen, ShotEvaluator evaluator, (Vector3 Position, Vector3 Look, float Roll) pose, float? fov) => new()
+        private static CameraKey WorldKey(float time, float frozen, ShotEvaluator evaluator, (Vector3 Position, Vector3 Look) pose, float? fov) => new()
         {
             t = time,
             freeze = evaluator.FreezeAt(time) != null ? frozen : null,
             position = new JArray(pose.Position.x, pose.Position.y, pose.Position.z),
             lookAt = new JArray(pose.Look.x, pose.Look.y, pose.Look.z),
             fov = fov,
-            roll = Mathf.Abs(pose.Roll) > 0.01f ? pose.Roll : null,
+            roll = 0f,
             ease = "linear"
         };
 
