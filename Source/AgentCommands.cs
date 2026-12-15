@@ -59,7 +59,7 @@ namespace cameraTools
             "ct_shot play <file> [from] | stop | status - play a shot file (BepInEx/config/cameraTools/shots) in step with the replay clock.",
             "ct_shot check <file> [aspect] [--every-frame [fps]] - report blocked views, camera under ground or inside objects, actors leaving the frame, camera too close; ERROR when the shot's area is not loaded.",
             "ct_shot preview <file> [times...|count N] [--overlays] - stills at replay times (ACCEPTED; poll ct_shot status until mode=idle).",
-            "ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] | render-all <folder> | render status | render cancel - frame-by-frame render; refused when the shot's area is not loaded unless --allow-unloaded.",
+            "ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] [--lodbias X] | render-all <folder> | render status | render cancel - frame-by-frame render; refused when the shot's area is not loaded unless --allow-unloaded. --lodbias keeps far pieces at full detail for the render (Valheim resets the LOD bias when the display size changes).",
             "ct_shot new <name> | key [time] | save [name] - build a shot by hand from the free camera."
         };
 
