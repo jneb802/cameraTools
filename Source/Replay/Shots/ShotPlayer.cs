@@ -63,6 +63,9 @@ namespace cameraTools.Replay.Shots
             public int FpsCap;
             /// <summary>Renders a shot whose area is not loaded (see <see cref="LoadedArea"/>) and logs a warning instead of refusing it.</summary>
             public bool AllowUnloaded;
+            /// <summary>QualitySettings.lodBias during the render (0 keeps the game's). A higher bias keeps thin far
+            /// pieces (beams) at their full mesh instead of culling them; the game's value returns after the render.</summary>
+            public float LodBias;
         }
 
         private void Awake() => Instance = this;
@@ -840,6 +843,7 @@ namespace cameraTools.Replay.Shots
             string error = "";
             float step = 1f / options.Fps;
             int frameRate = Application.targetFrameRate, vSync = QualitySettings.vSyncCount;
+            float lodBias = QualitySettings.lodBias;
             if (options.FpsCap > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = options.FpsCap; }
             using (new CleanFrame(options.Overlays))
             {
@@ -856,6 +860,8 @@ namespace cameraTools.Replay.Shots
                     float warm = Mathf.Max(0f, shot.start - 2f);
                     Begin(evaluator, Mode.Render, warm);
                     yield return WaitForActors(warm);
+                    // Set after the display size change and the replay start: the game sets its own bias again on both.
+                    if (options.LodBias > 0f) QualitySettings.lodBias = options.LodBias;
                     Time.captureDeltaTime = step;
                     SetTimeScale(1f);
                     _job = $"render {shot.name} warm-up";
@@ -954,6 +960,7 @@ namespace cameraTools.Replay.Shots
             Time.captureDeltaTime = 0f;
             Application.targetFrameRate = frameRate;
             QualitySettings.vSyncCount = vSync;
+            QualitySettings.lodBias = lodBias;
             SetTimeScale(1f);
             _mode = Mode.Idle;
             _render = null;

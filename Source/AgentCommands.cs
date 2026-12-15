@@ -29,6 +29,7 @@ namespace cameraTools
             "ct_rig <static|follow|orbit|push|pull|crane|fpv> [key=value ...] | run <file> | stop | status | trace <seconds> - live camera move around target=player|<stage actor>|x,y,z. Keys: seconds angle distance height turn from to offset=x,y,z frame=actor|world points=x,y,z;x,y,z look=target|path weave weaves look_height fov ease. run reads BepInEx/config/cameraTools/rigs/<file>.json, a list of rigs with 'at' seconds. trace writes one row per frame (subject, physics steps, final camera) to BepInEx/config/cameraTools/traces/rig-<time>.tsv.",
             "ct_screenshot [filename] - PNG into BepInEx/config/cameraTools/screenshots.",
             "ct_piece_render <prefab> [views=iso,front,top] [size=1024] [yaw=-32] [pitch=24] [light=-15] [lift=200] - render one build piece alone with the game's shaders and sun to transparent PNGs in BepInEx/config/cameraTools/pieces. light turns the sun around the piece from behind the iso camera.",
+            "ct_unit_render <unit file> [light=-15] [lift=200] - render a unit file (odin build guide unit_files.py: name, frameYaw, views, longSide, pieces) with the game's shaders and sun to transparent orthographic PNGs and <name>.json (px per metre) next to the file; a relative path is read from BepInEx/config/cameraTools/units.",
             "ct_settings list | get <Section.Key> | set <Section.Key> <value> - cameraTools config; set saves the file.",
             "ct_replay record or record: " + ReplayCommands.RecordUsage + ". Add --allowfly to permit a player in debug fly mode. record stop - save it (ACCEPTED; poll record status until state=idle).",
             "record status - state=idle|recording|saving with name, seconds and memory estimate. flyDuringTake=true means the player flew during the take.",
@@ -58,7 +59,7 @@ namespace cameraTools
             "ct_shot play <file> [from] | stop | status - play a shot file (BepInEx/config/cameraTools/shots) in step with the replay clock.",
             "ct_shot check <file> [aspect] [--every-frame [fps]] - report blocked views, camera under ground or inside objects, actors leaving the frame, camera too close; ERROR when the shot's area is not loaded.",
             "ct_shot preview <file> [times...|count N] [--overlays] - stills at replay times (ACCEPTED; poll ct_shot status until mode=idle).",
-            "ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] | render-all <folder> | render status | render cancel - frame-by-frame render; refused when the shot's area is not loaded unless --allow-unloaded.",
+            "ct_shot render <file> [--fps N] [--size WxH] [--supersample N] [--video] [--keep-frames] [--no-audio] [--fps-cap N] [--allow-unloaded] [--lodbias X] | render-all <folder> | render status | render cancel - frame-by-frame render; refused when the shot's area is not loaded unless --allow-unloaded. --lodbias keeps far pieces at full detail for the render (Valheim resets the LOD bias when the display size changes).",
             "ct_shot new <name> | key [time] | save [name] - build a shot by hand from the free camera."
         };
 
