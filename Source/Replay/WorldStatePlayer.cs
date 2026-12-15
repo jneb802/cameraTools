@@ -320,8 +320,10 @@ namespace cameraTools.Replay
             var chest = go.GetComponent<Container>();
             if (chest != null)
             {
+                // Container.UpdateUseVisual reads the chest's ZDO, which a replayed piece does not have: set the lid parts.
                 chest.m_inUse = state != 0;
-                chest.UpdateUseVisual();
+                if (chest.m_open != null) chest.m_open.SetActive(state != 0);
+                if (chest.m_closed != null) chest.m_closed.SetActive(state == 0);
                 return;
             }
 
