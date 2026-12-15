@@ -160,6 +160,10 @@ namespace cameraTools.Staging
         private const float FireReach = 3.5f;
         /// <summary>How far from a door a fake player may stand to open it, and how far from the point it looks for the door.</summary>
         private const float DoorReach = 2.5f;
+        /// <summary>How far from a chest's centre a fake player may stand to open it.</summary>
+        private const float ChestReach = 2f;
+        /// <summary>How long an opened chest stays open, unless the action sets hold.</summary>
+        private const float ChestOpenSeconds = 2.5f;
         /// <summary>A work action's swings per stop and seconds between swings, unless the action sets count and gap.</summary>
         private const int WorkSwings = 3;
         private const float WorkGap = 1.4f;
@@ -226,6 +230,9 @@ namespace cameraTools.Staging
         // open
         private List<Door> _doors = new();
         private Vector3 _doorAt;
+        private Container? _chest;
+        private float _chestOpenAt;
+        private float _chestCloseAt;
         // work
         private string _swing = "";
         private float _swingGap;
@@ -482,6 +489,7 @@ namespace cameraTools.Staging
             }
             _fire = null;
             _doors.Clear();
+            CloseChest();
             _swing = "";
             if (_emote.Length > 0)
             {
@@ -741,6 +749,13 @@ namespace cameraTools.Staging
         public void CloseDoor(StageAction action)
         {
             List<Door> doors = DoorsNear(Near(action.At));
+            if (doors.Count == 0 && ChestNear(Near(action.At)) is Container chest)
+            {
+                // A chest that an actor opens is shut until then.
+                if (chest.IsInUse()) chest.SetInUse(false);
+                StageRunner.Instance?.Log(this, $"shut {chest.name.Replace("(Clone)", "")} at {Point(chest.transform.position)} for {action.Name}");
+                return;
+            }
             foreach (Door door in doors)
                 if (door.m_nview.GetZDO().GetInt(ZDOVars.s_state) != 0) door.m_nview.InvokeRPC("UseDoor", true);
             StageRunner.Instance?.Log(this, $"closed {Names(doors)} at {Point(doors[0].transform.position)} for {action.Name}");
@@ -753,6 +768,11 @@ namespace cameraTools.Staging
         /// </summary>
         private void Open(StageAction action)
         {
+            if (ChestNear(Near(action.At)) is Container chest && !AnyDoorNear(Near(action.At)))
+            {
+                OpenChest(action, chest);
+                return;
+            }
             List<Door> doors = DoorsNear(Near(action.At));
             _doorAt = doors.Select(DoorCentre).Aggregate(Vector3.zero, (sum, c) => sum + c) / doors.Count;
             float distance = Utils.DistanceXZ(Position, _doorAt);
@@ -763,6 +783,68 @@ namespace cameraTools.Staging
             _speed = 0f;
             _igniteAt = Time.time + 0.5f;
             StageRunner.Instance?.Log(this, $"opens {Names(doors)} at {Point(_doorAt)}");
+        }
+
+        private static bool AnyDoorNear(Vector3 near) =>
+            UnityEngine.Object.FindObjectsByType<Door>(FindObjectsSortMode.None).Any(d => d != null && Reach(d.transform.position, near) <= DoorReach);
+
+        /// <summary>The chest (any container piece) within 2.5 m of a point that is nearest to it in 3D, so the point's height picks one chest of a stack; or null.</summary>
+        private static Container? ChestNear(Vector3 near) =>
+            UnityEngine.Object.FindObjectsByType<Container>(FindObjectsSortMode.None)
+                .Where(c => c != null && c.m_nview != null && c.m_nview.IsValid() && c.GetComponent<Piece>() != null && Reach(c.transform.position, near) <= DoorReach)
+                .OrderBy(c => Vector3.Distance(c.transform.position, near)).FirstOrDefault();
+
+        /// <summary>
+        /// Faces the chest, reaches to it (the game's interact animation), lifts its lid as a player's use does, holds it
+        /// open for hold seconds (default 2.5) and shuts it. The action ends when the lid shuts.
+        /// </summary>
+        private void OpenChest(StageAction action, Container chest)
+        {
+            float distance = Utils.DistanceXZ(Position, chest.transform.position);
+            if (distance > ChestReach)
+                throw new InvalidOperationException($"{Utils.GetPrefabName(chest.gameObject)} is {distance:F1} m away: stand within {ChestReach:F1} m of the chest (walk or place the actor first)");
+            _chest = chest;
+            _look = chest.transform.position - Position;
+            _speed = 0f;
+            // Turn to the chest first; the hand reaches it about half a second into the interact clip.
+            _chestOpenAt = Time.time + 0.4f;
+            _chestCloseAt = float.PositiveInfinity;
+            float hold = action.Json["hold"] != null ? Math.Max(0.3f, action.Hold) : ChestOpenSeconds;
+            _chestHold = hold;
+            StageRunner.Instance?.Log(this, $"opens {Utils.GetPrefabName(chest.gameObject)} at {Point(chest.transform.position)} for {hold:F1} s");
+        }
+
+        private float _chestHold;
+
+        private void StepChest()
+        {
+            if (_chest == null)
+            {
+                _chestCloseAt = 0f;
+                Finish("stopped: the chest is gone");
+                return;
+            }
+            Turn(_chest.transform.position - Position, Time.deltaTime);
+            if (float.IsPositiveInfinity(_chestCloseAt))
+            {
+                if (Time.time < _chestOpenAt) return;
+                _animator.SetTrigger(Interact);
+                _chestOpenAt = Time.time + 0.5f;
+                _chestCloseAt = _chestOpenAt + _chestHold;
+                return;
+            }
+            if (Time.time >= _chestOpenAt && !_chest.IsInUse()) _chest.SetInUse(true);
+            if (Time.time < _chestCloseAt) return;
+            CloseChest();
+            Finish("opened and shut the chest");
+        }
+
+        /// <summary>Shuts the chest this actor opened.</summary>
+        private void CloseChest()
+        {
+            if (_chest != null && _chest.IsInUse()) _chest.SetInUse(false);
+            _chest = null;
+            _chestCloseAt = 0f;
         }
 
         /// <summary>The middle of the door leaf: a door's own position is its hinge.</summary>
@@ -778,6 +860,11 @@ namespace cameraTools.Staging
 
         private void StepOpen()
         {
+            if (_chest != null || _chestCloseAt > 0f)
+            {
+                StepChest();
+                return;
+            }
             _doors.RemoveAll(d => d == null);
             if (_doors.Count == 0)
             {
@@ -1204,6 +1291,7 @@ namespace cameraTools.Staging
                 FigureMode.Craft when _station != null => $" station={Utils.GetPrefabName(_station.gameObject)}",
                 FigureMode.Light when _fire != null => $" fire={Utils.GetPrefabName(_fire.gameObject)} reach={_presses}/{_pressCount}",
                 FigureMode.Open when _doors.Count > 0 => $" door={Names(_doors)}",
+                FigureMode.Open when _chest != null => $" chest={Utils.GetPrefabName(_chest.gameObject)}",
                 FigureMode.Work => $" swing={_swing}",
                 FigureMode.Emote => $" emote={_emote}{(_emoteLoop ? " loop" : "")}",
                 FigureMode.Anim when _clip?.Clip != null => $" clip={_clip.Clip.name}{(_clip.Fit != null ? " contact=" + _clip.Fit.Contact : "")}{(_clip.Prop != null ? " prop=" + _clip.Prop.Fit.Item : "")}",

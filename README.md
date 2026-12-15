@@ -666,6 +666,14 @@ A walk with `route=` follows the planned path (or the stops when it is not plann
   "actions": [ { "t": 0, "actor": "player", "do": "walk", "route": "longhouse" } ] }
 ```
 
+A fake player's `open` action opens a chest when no door is near `at`: it faces the chest within 2 m, bends to it, lifts the lid for `hold` seconds (default 2.5), shuts it, and then fires its label, so a walk on to the next room can follow with `after=`. The chest nearest `at` in 3D opens, so the height of `at` picks one chest of a stack. A scene shuts that chest when it starts. Recordings store the chest's in-use state with the doors, so replays and renders show the lid open and shut (odin#553):
+
+```json
+{ "t": 7.3, "actor": "visitor", "do": "walk", "route": "house-in", "pace": "run", "label": "inside" },
+{ "actor": "visitor", "do": "open", "at": [-2.06, 62.2, -12990.77], "hold": 1.4, "after": "inside", "label": "chest" },
+{ "actor": "visitor", "do": "walk", "route": "house-right", "pace": "run", "after": "chest", "delay": 0.15 }
+```
+
 Set `"clear": false` in a base, so its tamed animals stay; the clean-set check before a recording then counts only objects that earlier takes tagged and chest debris, not the base's own animals or the food on its tables. A scene runs for at most 600 s.
 
 ### Staging in a mod room

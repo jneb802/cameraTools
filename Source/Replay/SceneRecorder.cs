@@ -31,6 +31,8 @@ namespace cameraTools.Replay
             /// <summary>The prefab's fire settings, when the piece is a fire.</summary>
             public Fireplace? Fire;
             public bool Burning;
+            /// <summary>A chest: its state is the open lid (ZDO inUse), not the door state.</summary>
+            public bool Chest;
         }
 
         private readonly ReplayFile _file;
@@ -196,7 +198,8 @@ namespace cameraTools.Replay
             tracked.Piece = prefab.GetComponent<Piece>() != null;
             if (!tracked.Piece) return;
             tracked.Health = HealthFraction(prefab, zdo);
-            tracked.State = zdo.GetInt(ZDOVars.s_state, 0);
+            tracked.Chest = prefab.GetComponent<Container>() != null;
+            tracked.State = PieceState(tracked, zdo);
             tracked.Fire = prefab.GetComponent<Fireplace>();
             if (tracked.Fire != null) tracked.Burning = FireState.Burning(tracked.Fire, zdo);
             if (!existed) _file.WorldEvents.Add(PieceEvent(WorldEventType.Created, tracked, tracked.Position, tracked.Rotation, created));
@@ -241,11 +244,14 @@ namespace cameraTools.Replay
                 _file.WorldEvents.Add(fire);
             }
             float health = HealthFraction(ZNetScene.instance.GetPrefab(zdo.GetPrefab()), zdo);
-            int state = zdo.GetInt(ZDOVars.s_state, 0);
+            int state = PieceState(tracked, zdo);
             if (Mathf.Approximately(health, tracked.Health) && state == tracked.State) return;
             tracked.Health = health; tracked.State = state;
             _file.WorldEvents.Add(PieceEvent(WorldEventType.StateChanged, tracked, tracked.Position, tracked.Rotation, time));
         }
+
+        /// <summary>A door's open state, or whether a chest's lid is open.</summary>
+        private static int PieceState(Tracked tracked, ZDO zdo) => zdo.GetInt(tracked.Chest ? ZDOVars.s_inUse : ZDOVars.s_state, 0);
 
         private void Destroyed(ZDOID id)
         {

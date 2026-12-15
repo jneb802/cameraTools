@@ -112,14 +112,14 @@ namespace cameraTools.Replay
                 FireState.Set(fire, evt.State != 1, false);
             }
 
-            // A door the recording opened or closed starts the way it was before its first change: shut when that change
+            // A door or chest the recording opened or closed starts the way it was before its first change: shut when that change
             // opens it, open when it shuts it. The live door can be in either state after the take.
             var firstDoor = new HashSet<ZDOID>();
             foreach (var evt in _events)
             {
                 var zdoid = new ZDOID(evt.ZdoUserID, evt.ZdoID);
                 if (evt.Type != WorldEventType.StateChanged || !firstDoor.Add(zdoid)) continue;
-                if (!_zdoidLookup.TryGetValue(zdoid, out var nview) || nview == null || !nview || nview.GetComponent<Door>() == null) continue;
+                if (!_zdoidLookup.TryGetValue(zdoid, out var nview) || nview == null || !nview || (nview.GetComponent<Door>() == null && nview.GetComponent<Container>() == null)) continue;
                 SaveOriginal(zdoid, nview);
                 ApplyVisualState(nview.gameObject, _overriddenObjects[zdoid].HealthFraction, evt.State != 0 ? 0 : 1);
                 SnapDoor(nview.gameObject);
@@ -291,7 +291,8 @@ namespace cameraTools.Replay
             float origHealth = 1f;
             if (wnt != null && zdo != null && wnt.m_health > 0f)
                 origHealth = Mathf.Clamp01(zdo.GetFloat(ZDOVars.s_health, wnt.m_health) / wnt.m_health);
-            _overriddenObjects[zdoid] = new OriginalState { HealthFraction = origHealth, State = zdo != null ? zdo.GetInt(ZDOVars.s_state, 0) : 0 };
+            int state = zdo == null ? 0 : nview.GetComponent<Container>() is Container chest ? (chest.IsInUse() ? 1 : 0) : zdo.GetInt(ZDOVars.s_state, 0);
+            _overriddenObjects[zdoid] = new OriginalState { HealthFraction = origHealth, State = state };
         }
 
         /// <summary>Moves a door's animation to the end of its swing at once.</summary>
@@ -313,6 +314,15 @@ namespace cameraTools.Replay
                 foreach (GameObject tier in new[] { wnt.m_new, wnt.m_worn, wnt.m_broken })
                     if (tier != null && tier != shown) tier.SetActive(false);
                 if (shown != null) shown.SetActive(true);
+            }
+
+            // A chest's lid. Set its own in-use flag: as the owner, the chest shows that flag every second.
+            var chest = go.GetComponent<Container>();
+            if (chest != null)
+            {
+                chest.m_inUse = state != 0;
+                chest.UpdateUseVisual();
+                return;
             }
 
             // Door state
