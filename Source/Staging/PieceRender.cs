@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using UnityEngine;
 
 namespace cameraTools.Staging
@@ -15,6 +16,7 @@ namespace cameraTools.Staging
     internal static class PieceRender
     {
         private const string Usage = "ct_piece_render <prefab> [views=iso,front,top] [size=1024] [yaw=-32] [pitch=24] [light=-15] [lift=200]";
+        private const string UnitUsage = "ct_unit_render <unit file> [light=-15] [lift=200]";
 
         internal static void Register()
         {
@@ -26,6 +28,132 @@ namespace cameraTools.Staging
                 }
                 catch (Exception error) { args.Context.AddString(CommandText.Error(error)); }
             }, isCheat: false);
+            new Terminal.ConsoleCommand("ct_unit_render", "Render a group of build pieces to transparent PNGs: " + UnitUsage, args =>
+            {
+                try
+                {
+                    foreach (string line in RunUnit(args)) args.Context.AddString(line);
+                }
+                catch (Exception error) { args.Context.AddString(CommandText.Error(error)); }
+            }, isCheat: false);
+        }
+
+        /// <summary>A unit file (the odin build guide unit_files.py format, also read by the Unity OdinTools.UnitRender).</summary>
+        private sealed class UnitFile
+        {
+            public string name = "unit";
+            public float frameYaw;
+            public string[] views = { "front", "top" };
+            public int longSide = 2048;
+            public UnitPiece[] pieces = Array.Empty<UnitPiece>();
+        }
+
+        private sealed class UnitPiece
+        {
+            public string prefab = "";
+            public float[] pos = new float[3];
+            public float[] rot = { 0f, 0f, 0f, 1f };
+        }
+
+        /// <summary>
+        /// Renders a unit (pieces with blueprint positions and rotations) with the game's shaders and sun, in
+        /// orthographic views along the building's own axes (frameYaw), to transparent PNGs. It writes
+        /// &lt;name&gt;_&lt;view&gt;.png and &lt;name&gt;.json (width, height, pxPerMetre, marginMetres, widthMetres, heightMetres per
+        /// view) next to the unit file. A relative path is read from BepInEx/config/cameraTools/units.
+        /// </summary>
+        private static IEnumerable<string> RunUnit(Terminal.ConsoleEventArgs args)
+        {
+            string path = CommandText.Arg(args, 1, UnitUsage);
+            Dictionary<string, string> opts = args.Args.Skip(2).Select(a => a.Split(new[] { '=' }, 2)).Where(p => p.Length == 2)
+                .ToDictionary(p => p[0].ToLowerInvariant(), p => p[1]);
+            float lightYaw = Float(opts, "light", -15f), lift = Float(opts, "lift", 200f);
+            if (!Path.IsPathRooted(path)) path = Path.Combine(BepInEx.Paths.ConfigPath, "cameraTools", "units", path);
+            UnitFile unit = JsonConvert.DeserializeObject<UnitFile>(File.ReadAllText(path)) ?? throw new ArgumentException("empty unit file " + path);
+            if (unit.pieces.Length == 0) throw new ArgumentException("the unit has no pieces");
+            if (ZNetScene.instance == null || Player.m_localPlayer == null) throw new InvalidOperationException("enter a world first");
+            Light? sun = EnvMan.instance != null ? EnvMan.instance.m_dirLight : null;
+            float sunFrom = sun != null ? Quaternion.LookRotation(-sun.transform.forward).eulerAngles.y : 0f;
+            // The front camera stands on the unit's -Z side: turn the unit so the sun stands `light` degrees around from it.
+            Quaternion turn = Quaternion.Euler(0f, sunFrom - (180f + lightYaw), 0f);
+            Quaternion frame = turn * Quaternion.Euler(0f, -unit.frameYaw, 0f);
+            Vector3 centre = Vector3.zero;
+            foreach (UnitPiece p in unit.pieces) centre += new Vector3(p.pos[0], p.pos[1], p.pos[2]);
+            centre /= unit.pieces.Length;
+            Vector3 at = Player.m_localPlayer.transform.position + Vector3.up * lift;
+            List<GameObject> made = new();
+            bool fog = RenderSettings.fog;
+            GameObject camGo = new("cameraTools unit render");
+            RenderTexture? rt = null;
+            List<string> lines = new();
+            List<string> meta = new();
+            bool wasDisabled = ZNetView.m_forceDisableInit;
+            try
+            {
+                ZNetView.m_forceDisableInit = true;
+                try
+                {
+                    foreach (UnitPiece p in unit.pieces)
+                    {
+                        GameObject prefab = ZNetScene.instance.GetPrefab(p.prefab) ?? throw new ArgumentException("no prefab " + p.prefab);
+                        Vector3 pos = at + frame * (new Vector3(p.pos[0], p.pos[1], p.pos[2]) - centre);
+                        made.Add(UnityEngine.Object.Instantiate(prefab, pos, frame * new Quaternion(p.rot[0], p.rot[1], p.rot[2], p.rot[3])));
+                    }
+                }
+                finally { ZNetView.m_forceDisableInit = wasDisabled; }
+                List<Renderer> renderers = new();
+                foreach (GameObject go in made)
+                {
+                    foreach (LODGroup lod in go.GetComponentsInChildren<LODGroup>()) lod.ForceLOD(0);
+                    renderers.AddRange(go.GetComponentsInChildren<Renderer>().Where(r => r.enabled && r.gameObject.activeInHierarchy && r is MeshRenderer));
+                }
+                if (renderers.Count == 0) throw new InvalidOperationException("the unit has no visible mesh");
+                Bounds bounds = renderers[0].bounds;
+                foreach (Renderer r in renderers) bounds.Encapsulate(r.bounds);
+                float rad = bounds.extents.magnitude;
+                int R = Mathf.Clamp(unit.longSide, 256, 4096) * 2;
+                rt = new RenderTexture(R, R, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
+                Camera cam = camGo.AddComponent<Camera>();
+                cam.enabled = false; cam.clearFlags = CameraClearFlags.SolidColor; cam.allowMSAA = true; cam.allowHDR = false;
+                cam.renderingPath = RenderingPath.Forward; cam.targetTexture = rt; cam.nearClipPlane = 0.05f;
+                cam.orthographic = true; cam.orthographicSize = rad * 1.02f;
+                RenderSettings.fog = false;
+                string dir = Path.GetDirectoryName(path)!;
+                const int ss = 2;
+                float ppm = R / (2f * cam.orthographicSize) / ss;
+                foreach (string view in unit.views)
+                {
+                    Quaternion rot = turn * (view switch
+                    {
+                        "front" => Quaternion.LookRotation(Vector3.forward, Vector3.up),
+                        "back" => Quaternion.LookRotation(Vector3.back, Vector3.up),
+                        "left" => Quaternion.LookRotation(Vector3.right, Vector3.up),
+                        "right" => Quaternion.LookRotation(Vector3.left, Vector3.up),
+                        "top" => Quaternion.LookRotation(Vector3.down, Vector3.forward),
+                        _ => throw new ArgumentException("view must be front, back, left, right or top: " + view)
+                    });
+                    float dist = rad + 5f;
+                    cam.farClipPlane = dist + rad * 2f;
+                    camGo.transform.SetPositionAndRotation(bounds.center - rot * Vector3.forward * dist, rot);
+                    Color[] black = Grab(cam, rt, Color.clear), white = Grab(cam, rt, new Color(1f, 1f, 1f, 0f));
+                    string file = Path.Combine(dir, $"{unit.name}_{view}.png");
+                    (int w, int h) = WriteMatte(black, white, R, ss, file);
+                    float margin = 16f / ppm;
+                    meta.Add(string.Format(CultureInfo.InvariantCulture,
+                        "\"{0}\": {{\"width\": {1}, \"height\": {2}, \"pxPerMetre\": {3:0.###}, \"marginMetres\": {4:0.###}, \"widthMetres\": {5:0.###}, \"heightMetres\": {6:0.###}}}",
+                        view, w, h, ppm, margin, w / ppm - 2f * margin, h / ppm - 2f * margin));
+                    lines.Add($"OK: {view} {w}x{h} {ppm:0.0} px/m {file}");
+                }
+                File.WriteAllText(Path.Combine(dir, unit.name + ".json"), "{\n " + string.Join(",\n ", meta) + "\n}\n");
+                lines.Add($"unit={unit.name} pieces={made.Count} size={bounds.size.x:0.0}x{bounds.size.y:0.0}x{bounds.size.z:0.0} sunFrom={sunFrom:0} env={(EnvMan.instance != null ? EnvMan.instance.GetCurrentEnvironment()?.m_name : "?")}");
+            }
+            finally
+            {
+                RenderSettings.fog = fog;
+                UnityEngine.Object.Destroy(camGo);
+                if (rt != null) { rt.Release(); UnityEngine.Object.Destroy(rt); }
+                foreach (GameObject go in made) UnityEngine.Object.Destroy(go);
+            }
+            return lines;
         }
 
         private static IEnumerable<string> Run(Terminal.ConsoleEventArgs args)
