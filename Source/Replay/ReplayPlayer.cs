@@ -197,9 +197,9 @@ namespace cameraTools.Replay
                 _structures.Update(0f);
                 cameraToolsPlugin.TemplateLogger.LogInfo($"[ReplayPlayer] Loaded the recorded world in {clock.ElapsedMilliseconds} ms");
             }
-            else if (replay.WorldEvents.Count > 0)
+            else if (replay.WorldEvents.Count > 0 || replay.Scene.Count > 0)
             {
-                _worldStatePlayer = new WorldStatePlayer(replay.WorldEvents, _ghostManager);
+                _worldStatePlayer = new WorldStatePlayer(replay.WorldEvents, _ghostManager, replay.Scene);
                 _worldStatePlayer.Initialize();
             }
             else
