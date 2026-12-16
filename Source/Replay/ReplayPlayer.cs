@@ -12,6 +12,9 @@ namespace cameraTools.Replay
 
         private ReplayFile? _replay;
         private GhostManager? _ghostManager;
+
+        /// <summary>The world ghosts of the overlay replay that exist now.</summary>
+        internal IEnumerable<GameObject> WorldGhosts() => _ghostManager?.WorldGhostObjects() ?? System.Linq.Enumerable.Empty<GameObject>();
         private float _playbackTime;
         private float _playbackSpeed = 1f;
         private bool _paused;

@@ -334,6 +334,16 @@ namespace cameraTools.Replay
             return null;
         }
 
+        /// <summary>The objects of the world ghosts that exist now (pieces and placed objects of the replay).</summary>
+        internal IEnumerable<GameObject> WorldGhostObjects()
+        {
+            foreach ((long user, uint id) in _worldGhostKeys)
+            {
+                GameObject? ghost = GetWorldGhostObject(user, id);
+                if (ghost != null) yield return ghost;
+            }
+        }
+
         public void RemoveWorldGhost(long userID, uint objectID)
         {
             _worldGhostKeys.Remove((userID, objectID));
