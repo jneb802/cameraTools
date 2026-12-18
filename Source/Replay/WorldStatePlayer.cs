@@ -38,10 +38,84 @@ namespace cameraTools.Replay
             public int State;
         }
 
-        public WorldStatePlayer(List<WorldEvent> events, GhostManager ghostManager)
+        // Recorded scale of each object that was not placed at scale 1 (a blueprint's scaled skull or stump).
+        private readonly Dictionary<ZDOID, Vector3> _scales = new Dictionary<ZDOID, Vector3>();
+
+        public WorldStatePlayer(List<WorldEvent> events, GhostManager ghostManager, List<SceneObject>? scene = null)
         {
-            _events = events;
+            // A copy: the scene objects below add events that are not part of the recording.
+            _events = new List<WorldEvent>(events);
             _ghostManager = ghostManager;
+            if (scene != null) AddSceneObjects(scene);
+        }
+
+        /// <summary>
+        /// The recorder writes world events only for build pieces. A blueprint also holds objects with no build recipe (a
+        /// giant skull, a treasure chest, a pickable) that a creative build places in the same way (odin #563). Their
+        /// recorded scene data gives the time they appeared and went, their place and their scale: add Created and Destroyed
+        /// events for them, so the overlay replay shows them at the moment they were placed, at their recorded scale.
+        /// </summary>
+        private void AddSceneObjects(List<SceneObject> scene)
+        {
+            var withEvents = new HashSet<ZDOID>();
+            foreach (var evt in _events) withEvents.Add(new ZDOID(evt.ZdoUserID, evt.ZdoID));
+            var package = new ZPackage();
+            int added = 0;
+            foreach (SceneObject item in scene)
+            {
+                if (item.States.Count == 0) continue;
+                GameObject prefab = ZNetScene.instance != null ? ZNetScene.instance.GetPrefab(item.Prefab) : null;
+                if (prefab == null) continue;
+                var id = new ZDOID(item.User, item.Id);
+                // Read the first recorded state into a scratch object id, so the live object's data is not touched.
+                var scratch = new ZDO { m_uid = new ZDOID(SceneTimelinePlayer.ReplayOwner + 1, item.Id) };
+                package.Load(item.States[0].Data);
+                scratch.Deserialize(package);
+                Vector3 scale = scratch.GetVec3(ZDOVars.s_scaleHash, Vector3.zero);
+                if (scale == Vector3.zero)
+                {
+                    float scalar = scratch.GetFloat(ZDOVars.s_scaleScalarHash, 0f);
+                    scale = scalar > 0f ? new Vector3(scalar, scalar, scalar) : Vector3.one;
+                }
+                Vector3 rotation = scratch.GetRotation().eulerAngles;
+                ZDOExtraData.Release(scratch, scratch.m_uid);
+                if (scale != Vector3.one) _scales[id] = scale;
+                // Pieces have their own events; characters, drops and shots are replayed from the frames. An object that
+                // moved (a falling log) is not a placed object.
+                if (item.Created <= 0f || withEvents.Contains(id) || !IsPlacedObject(prefab) || Moved(item)) continue;
+                _events.Add(new WorldEvent { Time = item.Created, Type = WorldEventType.Created, ZdoUserID = item.User, ZdoID = item.Id,
+                    PrefabHash = item.Prefab, Position = item.States[0].Position, Rotation = rotation, HealthFraction = 1f });
+                if (!float.IsPositiveInfinity(item.Destroyed))
+                    _events.Add(new WorldEvent { Time = item.Destroyed, Type = WorldEventType.Destroyed, ZdoUserID = item.User, ZdoID = item.Id,
+                        PrefabHash = item.Prefab, Position = item.States[0].Position, Rotation = rotation, HealthFraction = 1f });
+                added++;
+            }
+            if (added == 0) return;
+            // A stable sort keeps the recorded order of events at the same time.
+            var sorted = new List<WorldEvent>(_events);
+            _events.Clear();
+            _events.AddRange(System.Linq.Enumerable.OrderBy(sorted, e => e.Time));
+            cameraToolsPlugin.TemplateLogger.LogInfo($"[WorldStatePlayer] {added} placed objects with no build recipe added from the scene data");
+        }
+
+        private static bool Moved(SceneObject item)
+        {
+            foreach (SceneState state in item.States)
+                if ((state.Position - item.States[0].Position).sqrMagnitude > 1e-4f) return true;
+            return false;
+        }
+
+        private static bool IsPlacedObject(GameObject prefab) =>
+            prefab.GetComponent<Piece>() == null && prefab.GetComponent<Character>() == null && prefab.GetComponent<ItemDrop>() == null &&
+            prefab.GetComponent<Projectile>() == null && prefab.GetComponent<Ragdoll>() == null && prefab.GetComponent<TerrainComp>() == null &&
+            prefab.GetComponent<TerrainModifier>() == null;
+
+        private GameObject? CreateGhost(WorldEvent evt, Quaternion rot)
+        {
+            var ghost = _ghostManager.GetOrCreateWorldGhost(evt.ZdoUserID, evt.ZdoID, evt.PrefabHash, evt.Position, rot);
+            if (ghost != null && _scales.TryGetValue(new ZDOID(evt.ZdoUserID, evt.ZdoID), out Vector3 scale))
+                ghost.transform.localScale = scale;
+            return ghost;
         }
 
         public void Initialize()
@@ -133,7 +207,7 @@ namespace cameraTools.Replay
                 {
                     cameraToolsPlugin.TemplateLogger.LogInfo($"[WorldStatePlayer] Spawning ghost for destroyed piece: zdoid={zdoid.UserID}:{zdoid.ID} prefabHash={evt.PrefabHash} pos={evt.Position}");
                     var rot = Quaternion.Euler(evt.Rotation);
-                    var ghost = _ghostManager.GetOrCreateWorldGhost(evt.ZdoUserID, evt.ZdoID, evt.PrefabHash, evt.Position, rot);
+                    var ghost = CreateGhost(evt, rot);
                     if (ghost != null)
                     {
                         _activeWorldGhosts.Add(zdoid);
@@ -225,7 +299,7 @@ namespace cameraTools.Replay
             {
                 case WorldEventType.Created:
                 {
-                    var ghost = _ghostManager.GetOrCreateWorldGhost(evt.ZdoUserID, evt.ZdoID, evt.PrefabHash, evt.Position, rot);
+                    var ghost = CreateGhost(evt, rot);
                     if (ghost != null)
                     {
                         _activeWorldGhosts.Add(zdoid);

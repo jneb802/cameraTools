@@ -12,6 +12,9 @@ namespace cameraTools.Replay
 
         private ReplayFile? _replay;
         private GhostManager? _ghostManager;
+
+        /// <summary>The world ghosts of the overlay replay that exist now.</summary>
+        internal IEnumerable<GameObject> WorldGhosts() => _ghostManager?.WorldGhostObjects() ?? System.Linq.Enumerable.Empty<GameObject>();
         private float _playbackTime;
         private float _playbackSpeed = 1f;
         private bool _paused;
@@ -197,9 +200,9 @@ namespace cameraTools.Replay
                 _structures.Update(0f);
                 cameraToolsPlugin.TemplateLogger.LogInfo($"[ReplayPlayer] Loaded the recorded world in {clock.ElapsedMilliseconds} ms");
             }
-            else if (replay.WorldEvents.Count > 0)
+            else if (replay.WorldEvents.Count > 0 || replay.Scene.Count > 0)
             {
-                _worldStatePlayer = new WorldStatePlayer(replay.WorldEvents, _ghostManager);
+                _worldStatePlayer = new WorldStatePlayer(replay.WorldEvents, _ghostManager, replay.Scene);
                 _worldStatePlayer.Initialize();
             }
             else

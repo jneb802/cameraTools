@@ -275,11 +275,14 @@ namespace cameraTools.Replay.Shots
             List<CutPlane> cut = _evaluator!.Shot.cut;
             if (cut.Count == 0) return;
             _cutParts.RemoveWhere(part => part == null);
-            foreach (Piece piece in UnityEngine.Object.FindObjectsOfType<Piece>())
+            // Pieces, and the replay's placed objects with no build recipe (a blueprint's giant skull, odin #563).
+            IEnumerable<GameObject> parts = UnityEngine.Object.FindObjectsOfType<Piece>().Select(piece => piece.gameObject);
+            if (ReplayPlayer.IsPlaying) parts = parts.Concat(ReplayPlayer.Instance.WorldGhosts().Where(ghost => ghost.GetComponent<Piece>() == null));
+            foreach (GameObject part in parts)
             {
-                foreach (Renderer renderer in piece.GetComponentsInChildren<Renderer>(true))
+                foreach (Renderer renderer in part.GetComponentsInChildren<Renderer>(true))
                     if (cut.Any(plane => plane.Hides(renderer.bounds.center))) _cutParts.Add(renderer);
-                foreach (Light light in piece.GetComponentsInChildren<Light>(true))
+                foreach (Light light in part.GetComponentsInChildren<Light>(true))
                     if (cut.Any(plane => plane.Hides(light.transform.position))) _cutParts.Add(light);
             }
             foreach (Component part in _cutParts)
