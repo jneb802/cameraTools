@@ -762,10 +762,18 @@ namespace cameraTools.Replay.Shots
         // True from the moment a render is accepted until its files are written, including the gap between queued shots.
         private bool _rendering;
 
+        private static void CheckTerrain(ShotEvaluator evaluator, RenderOptions options)
+        {
+            float aspect = options.Height > 0 ? options.Width / (float)options.Height : Screen.width / (float)Mathf.Max(1, Screen.height);
+            string? failure = TerrainClearance.Inspect(ShotCheck.Simulate(evaluator, options.Fps), aspect);
+            if (failure != null) throw new InvalidOperationException($"{evaluator.Shot.name}: {failure}. Raise the camera and check again.");
+        }
+
         internal string Render(string path, RenderOptions options)
         {
             ShotEvaluator evaluator = Evaluator(path);
             string? warning = AreaWarning(evaluator, options);
+            CheckTerrain(evaluator, options);
             // A queued shot is checked again when its render starts.
             if (_rendering) { _queue.Enqueue((path, options)); return $"ACCEPTED: queued {Path.GetFileName(path)} position={_queue.Count}"; }
             _shotPath = path;
@@ -803,6 +811,7 @@ namespace cameraTools.Replay.Shots
             {
                 ShotEvaluator evaluator = Evaluator(file);
                 if (!options.AllowUnloaded) AreaWarning(evaluator, options);
+                CheckTerrain(evaluator, options);
             }
             foreach (string file in files.Skip(_rendering ? 0 : 1)) _queue.Enqueue((file, options));
             if (!_rendering) Render(files[0], options);
@@ -913,9 +922,16 @@ namespace cameraTools.Replay.Shots
                         }
                         Vector3 position = GameCamera.m_instance != null ? GameCamera.m_instance.transform.position : Vector3.zero;
                         Quaternion rotation = GameCamera.m_instance != null ? GameCamera.m_instance.transform.rotation : _lastRotation;
+                        CameraFrame actual = new() { Position = position, Rotation = rotation, Fov = _lastFov };
+                        float gap = TerrainClearance.Measure(actual, Screen.width / (float)Mathf.Max(1, Screen.height), TerrainClearance.Near());
+                        if (gap < TerrainClearance.Margin)
+                        {
+                            error = $"frame {index}: terrain clearance {gap:F3} m";
+                            _cancel = true;
+                        }
                         frameLog.Add(new Dictionary<string, object>
                         {
-                            ["frame"] = index, ["replayTime"] = Math.Round(replayTime, 4), ["outputTime"] = Math.Round(outputTime, 4),
+                            ["terrainClearance"] = gap, ["frame"] = index, ["replayTime"] = Math.Round(replayTime, 4), ["outputTime"] = Math.Round(outputTime, 4),
                             ["frozen"] = at.IsFrozen ? Math.Round(at.Frozen, 4) : 0d,
                             ["speed"] = at.IsFrozen ? 0d : Math.Round(evaluator.SpeedAt(replayTime), 3), ["camera"] = ReplayEvents.Round(position), ["fov"] = Math.Round(_lastFov, 2),
                             ["rotation"] = Quat(rotation), ["lookAt"] = ReplayEvents.Round(_lastLook), ["roll"] = Math.Round(_lastRoll, 2),

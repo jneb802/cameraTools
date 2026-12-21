@@ -189,7 +189,10 @@ namespace cameraTools.Replay.Shots
             Framing framing = new(evaluator, aspect, canopies) { GridX = settings.GridX, GridY = settings.GridY };
             IssueRanges ranges = new("");
             ShotFile shot = evaluator.Shot;
-            List<CameraFrame> steps = StepFrames(Simulate(evaluator, settings.Fps), shot.start, settings.Step);
+            List<CameraFrame> frames = Simulate(evaluator, settings.Fps);
+            string? problem = TerrainClearance.Inspect(frames, aspect, settings.HardRejects ? null : analysis);
+            if (settings.HardRejects && problem != null) { analysis.Rejected = problem; return analysis; }
+            List<CameraFrame> steps = StepFrames(frames, shot.start, settings.Step);
             List<ActorTrack> bodies = player.Tracks.All.Where(t => t.Kind == 0 && !t.IsProjectile).ToList();
             HashSet<(long, uint)> deaths = new(player.File.Deaths.Select(death => (death.User, death.Id)));
             List<float> scores = new();
@@ -271,8 +274,6 @@ namespace cameraTools.Replay.Shots
         {
             float time = step.Time;
             Vector3 camera = step.Position;
-            if (Physics.Raycast(camera + Vector3.up * 1000f, Vector3.down, out RaycastHit ground, 2000f, Framing.TerrainMask, QueryTriggerInteraction.Ignore) && camera.y < ground.point.y + 0.1f)
-                ranges.Mark("below_ground", "", time, $"camera {ShotEvaluator.F(camera.y - ground.point.y)} m from the terrain surface");
             Collider[] inside = Physics.OverlapSphere(camera, 0.15f, Framing.SolidMask & ~Framing.TerrainMask, QueryTriggerInteraction.Ignore);
             if (inside.Length > 0) ranges.Mark("inside_object", Blocker(inside[0]), time, "camera inside a solid object");
             Vector3 toLook = step.Target - camera;
