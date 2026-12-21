@@ -927,7 +927,7 @@ namespace cameraTools.Replay.Shots
                         if (gap < TerrainClearance.Margin)
                         {
                             error = $"frame {index}: terrain clearance {gap:F3} m";
-                            _cancel = true;
+                            Cancel();
                         }
                         frameLog.Add(new Dictionary<string, object>
                         {
