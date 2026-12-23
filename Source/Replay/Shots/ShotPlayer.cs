@@ -95,6 +95,7 @@ namespace cameraTools.Replay.Shots
             {
                 (long, uint) key = (track.User, track.Id);
                 if (player.File.Actors.TryGetValue(key, out ActorInfo info) && info.Height > 0f) heights[key] = info.Height;
+                else if (track.Height > 0f) heights[key] = track.Height;
                 else if (sizes.TryGetValue(track.Prefab, out (float Height, float Radius) size)) heights[key] = size.Height;
             }
             return heights;
@@ -110,10 +111,16 @@ namespace cameraTools.Replay.Shots
                 throw new InvalidOperationException($"The shot is for replay '{shot.replay}' but '{playing}' is playing");
             if (shot.end > player.Duration + 0.01f) throw new ArgumentException($"Shot end {shot.end} is after the replay ends ({player.Duration:F2})");
             foreach (PropSpec prop in shot.props) ShotProps.FindPrefab(prop.prefab);
+            player.Builds!.Require(shot.moves);
+            // A trail rig feels for walls while the evaluator works out its keys.
+            using IDisposable pause = player.Builds.WithoutRestColliders();
             return new ShotEvaluator(shot, player.Tracks, Heights(player), player.Events);
         }
 
         private static float Clamp(float value) => Mathf.Clamp(value, 0f, ReplayPlayer.Instance.Duration);
+
+        /// <summary>True while a shot plays, holds its last frame, renders or is solved for.</summary>
+        internal bool Busy => _mode != Mode.Idle || _rendering || _solving;
 
         // The shot clock: the replay time this frame should show. Set before the frame by play, preview and render.
         private float Clock(float realDelta)
@@ -277,7 +284,7 @@ namespace cameraTools.Replay.Shots
             _cutParts.RemoveWhere(part => part == null);
             // Pieces, and the replay's placed objects with no build recipe (a blueprint's giant skull, odin #563).
             IEnumerable<GameObject> parts = UnityEngine.Object.FindObjectsOfType<Piece>().Select(piece => piece.gameObject);
-            if (ReplayPlayer.IsPlaying) parts = parts.Concat(ReplayPlayer.Instance.WorldGhosts().Where(ghost => ghost.GetComponent<Piece>() == null));
+            if (ReplayPlayer.IsPlaying) parts = parts.Concat(ReplayPlayer.Instance.WorldGhosts().Select(ghost => ghost.Object).Where(ghost => ghost.GetComponent<Piece>() == null));
             foreach (GameObject part in parts)
             {
                 foreach (Renderer renderer in part.GetComponentsInChildren<Renderer>(true))
@@ -935,7 +942,8 @@ namespace cameraTools.Replay.Shots
                             ["frozen"] = at.IsFrozen ? Math.Round(at.Frozen, 4) : 0d,
                             ["speed"] = at.IsFrozen ? 0d : Math.Round(evaluator.SpeedAt(replayTime), 3), ["camera"] = ReplayEvents.Round(position), ["fov"] = Math.Round(_lastFov, 2),
                             ["rotation"] = Quat(rotation), ["lookAt"] = ReplayEvents.Round(_lastLook), ["roll"] = Math.Round(_lastRoll, 2),
-                            ["framing"] = Framing.Json(logFraming.Measure(replayTime, position, rotation, _lastFov, rays: false), false)
+                            ["framing"] = Framing.Json(logFraming.Measure(replayTime, position, rotation, _lastFov, rays: false), false),
+                            ["builds"] = ReplayPlayer.Instance.Builds!.Poses()
                         });
                         index++;
                         outputTime += step;
@@ -955,7 +963,7 @@ namespace cameraTools.Replay.Shots
                         ["shot"] = shot, ["shotFile"] = _shotPath, ["cameraTools"] = cameraToolsPlugin.BuildLabel, ["aspect"] = Math.Round(Screen.width / (float)Mathf.Max(1, Screen.height), 4), ["fps"] = options.Fps, ["supersample"] = options.Supersample, ["width"] = Screen.width * options.Supersample, ["height"] = Screen.height * options.Supersample,
                         ["frames"] = index, ["outputSeconds"] = Math.Round(index * step, 4), ["audio"] = audio.Count > 0 ? Path.GetFileName(wav) : audioMethod,
                         ["audioMethod"] = audioMethod, ["renderSeconds"] = Math.Round(clock.Elapsed.TotalSeconds, 2), ["cancelled"] = _cancel,
-                        ["warnings"] = warning != null ? new List<string> { warning } : new List<string>(), ["frameLog"] = frameLog
+                        ["warnings"] = warning != null ? new List<string> { warning } : new List<string>(), ["moves"] = ReplayPlayer.Instance.Builds!.All.Select(move => move.File).ToList(), ["frameLog"] = frameLog
                     }, Formatting.Indented));
                     if (options.Video && !_cancel)
                     {

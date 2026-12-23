@@ -334,13 +334,13 @@ namespace cameraTools.Replay
             return null;
         }
 
-        /// <summary>The objects of the world ghosts that exist now (pieces and placed objects of the replay).</summary>
-        internal IEnumerable<GameObject> WorldGhostObjects()
+        /// <summary>The world ghosts that exist now (pieces and placed objects of the replay), with their recorded ids.</summary>
+        internal IEnumerable<(long User, uint Id, GameObject Object)> WorldGhostObjects()
         {
             foreach ((long user, uint id) in _worldGhostKeys)
             {
                 GameObject? ghost = GetWorldGhostObject(user, id);
-                if (ghost != null) yield return ghost;
+                if (ghost != null) yield return (user, id, ghost);
             }
         }
 

@@ -47,6 +47,8 @@ namespace cameraTools.Replay.Shots
             hide.Concat(AlwaysHidden.Where(name => !hide.Contains(name, StringComparer.OrdinalIgnoreCase))).ToList();
         /// <summary>Prefab models shown on actor bones during replay time windows, for example a nocked arrow. See <see cref="PropSpec"/>.</summary>
         public List<PropSpec> props = new();
+        /// <summary>Build moves the shot needs. They must be loaded with ct_build_move; the shot is refused without them.</summary>
+        public List<string> moves = new();
         public DofSettings? dof;
         /// <summary>What the shot is meant to show; the check measures framing against it. See <see cref="FramingSpec"/>.</summary>
         public FramingSpec? framing;

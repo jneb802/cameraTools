@@ -247,9 +247,9 @@ namespace cameraTools.Replay.Shots
             throw new ArgumentException($"framing.place must be left, centre, right or [x, y], not {place.ToString(Newtonsoft.Json.Formatting.None)}");
         }
 
-        internal float Radius(ActorTrack track) => _radii.TryGetValue((track.User, track.Id), out float radius) ? radius : 0.5f;
+        internal float Radius(ActorTrack track) => track.Radius > 0f ? track.Radius : _radii.TryGetValue((track.User, track.Id), out float radius) ? radius : 0.5f;
         internal bool Died(ActorTrack track) => _deaths.Contains((track.User, track.Id));
-        internal string Name(ActorTrack track) => Player.File.Info.PrefabName(track.Prefab);
+        internal string Name(ActorTrack track) => track.Label ?? Player.File.Info.PrefabName(track.Prefab);
 
         /// <summary>Collider radius and body reach per measured prefab, for the check report.</summary>
         internal Dictionary<string, object> Bodies() => _bodies.GroupBy(t => t.Prefab).ToDictionary(g => Name(g.First()),

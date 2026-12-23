@@ -186,6 +186,7 @@ namespace cameraTools.Replay.Shots
         {
             ShotAnalysis analysis = new();
             ReplayPlayer player = ReplayPlayer.Instance;
+            using IDisposable pause = player.Builds!.WithoutRestColliders();
             Framing framing = new(evaluator, aspect, canopies) { GridX = settings.GridX, GridY = settings.GridY };
             IssueRanges ranges = new("");
             ShotFile shot = evaluator.Shot;
@@ -247,6 +248,7 @@ namespace cameraTools.Replay.Shots
         {
             Vector3 camera = step.Position;
             if (Physics.CheckSphere(camera, 0.4f, Framing.SolidMask, QueryTriggerInteraction.Ignore)) return "camera within 0.4 m of a solid object";
+            foreach (Builds.BuildMove move in framing.Player.Builds!.All) if (move.Near(camera, step.Time, 0.4f)) return $"camera within 0.4 m of {move.Name}";
             float start = FightOverlay.ProbeStart(camera.x, camera.z, camera.y - 2f);
             if (Physics.Raycast(new Vector3(camera.x, start, camera.z), Vector3.down, out RaycastHit ground, FightOverlay.ProbeLength(start), Framing.SolidMask, QueryTriggerInteraction.Ignore))
             {
@@ -276,6 +278,8 @@ namespace cameraTools.Replay.Shots
             Vector3 camera = step.Position;
             Collider[] inside = Physics.OverlapSphere(camera, 0.15f, Framing.SolidMask & ~Framing.TerrainMask, QueryTriggerInteraction.Ignore);
             if (inside.Length > 0) ranges.Mark("inside_object", Blocker(inside[0]), time, "camera inside a solid object");
+            foreach (Builds.BuildMove move in framing.Player.Builds!.All)
+                if (move.Near(camera, time, 0.15f)) ranges.Mark("inside_object", move.Name, time, "camera inside a piece of a moving build");
             Vector3 toLook = step.Target - camera;
             float distance = toLook.magnitude;
             if (distance > 0.6f && Physics.Raycast(camera, toLook / distance, out RaycastHit blocker, distance - 0.5f, Framing.SolidMask, QueryTriggerInteraction.Ignore))
