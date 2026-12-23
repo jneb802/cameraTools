@@ -140,6 +140,10 @@ namespace cameraTools.Staging
             }
         }
 
+        /// <summary>Where the opponent stands while it is alive: a creature, the player or a fake player (which has no Character).</summary>
+        public Vector3? OpponentPoint => OpponentCharacter is Character foe ? foe.transform.position
+            : Opponent.Length > 0 && StageRunner.Instance?.FindFigure(Opponent) is StagedFigure figure ? figure.Position : null;
+
         /// <summary>The reach of the actor's weapon: how far its attack lands.</summary>
         public float Reach => Character is Humanoid humanoid && humanoid.GetCurrentWeapon() is ItemDrop.ItemData weapon
             ? weapon.m_shared.m_attack.m_attackRange
@@ -183,7 +187,7 @@ namespace cameraTools.Staging
         /// <summary>Rest between moves: with a living opponent the actor tracks it, otherwise it holds still.</summary>
         public void Hold(Vector3? look)
         {
-            if (OpponentCharacter != null) Track();
+            if (OpponentPoint != null) Track();
             else HoldStill(look);
         }
 
@@ -202,8 +206,8 @@ namespace cameraTools.Staging
             SetBlocking(false);
             Mode = StageMode.Track;
             Action = null;
-            Character? opponent = OpponentCharacter;
-            _keep = Keep ?? Mathf.Clamp(opponent != null ? Utils.DistanceXZ(opponent.transform.position, Position) : 2f, MinGap, 30f);
+            Vector3? opponent = OpponentPoint;
+            _keep = Keep ?? Mathf.Clamp(opponent is Vector3 at ? Utils.DistanceXZ(at, Position) : 2f, MinGap, 30f);
             TakeControls();
         }
 
@@ -489,14 +493,13 @@ namespace cameraTools.Staging
 
         private void StepCreatureTrack()
         {
-            Character? foe = OpponentCharacter;
-            if (foe == null)
+            if (OpponentPoint is not Vector3 foe)
             {
                 HoldStill(Character.transform.forward);
                 return;
             }
-            Vector3 to = foe.transform.position - Position;
-            float distance = Utils.DistanceXZ(foe.transform.position, Position);
+            Vector3 to = foe - Position;
+            float distance = Utils.DistanceXZ(foe, Position);
             if (Keep == null) _keep = Mathf.Max(MinGap, Mathf.Min(_keep, distance));
             if (!Character.InAttack()) AI!.LookTowards(Flat(to) ?? Character.transform.forward);
             if (distance > _keep + 0.6f && !Character.InAttack()) AI!.MoveTowards(to.normalized, false);
@@ -538,7 +541,7 @@ namespace cameraTools.Staging
         {
             StageAction action = Action!;
             Humanoid humanoid = (Humanoid)Character;
-            Vector3? aim = action.Toward?.AimPoint();
+            Vector3? aim = action.Toward is StageTarget toward && toward.Present ? toward.AimPoint() : null;
             if (aim is Vector3 aimPoint) AI!.LookAt(aimPoint);
             if (_waitingForEnd)
             {
@@ -692,20 +695,52 @@ namespace cameraTools.Staging
                 {
                     StageAction action = Action!;
                     Character? victim = action.Toward?.Character;
-                    if (action.Toward != null) player.SetLookDir((action.Toward.AimPoint() - player.GetEyePoint()).normalized);
+                    // A target that died is removed: keep the last look, or AimPoint throws every frame and the press never ends.
+                    if (action.Toward != null && action.Toward.Present) player.SetLookDir((action.Toward.AimPoint() - player.GetEyePoint()).normalized);
                     // press: walk in while the swings come, so each one still reaches.
-                    if (action.Do == "press" && victim != null && Utils.DistanceXZ(victim.transform.position, Position) > Reach * 0.8f)
+                    // Reach counts from the victim's skin: a large creature's body keeps the player's centre farther away.
+                    if (action.Do == "press" && victim != null && !victim.IsDead() && Utils.DistanceXZ(victim.transform.position, Position) - victim.GetRadius() > Reach * 0.8f)
                     {
                         player.SetWalk(false);
                         move = Vector3.forward;
+                        // Out of reach with no swing on the way: close in first, or the swing starts here and lands short.
+                        if (!_waitingForEnd && !player.InAttack()) break;
                     }
                     if (Time.time < _nextStart) break;
-                    if (_index >= action.Count)
+                    // The target fell to an earlier swing: let go of the button, or the held press swings on at nothing.
+                    bool targetDown = _index > 0 && action.Toward != null && action.Toward.Point == null && action.Toward.Name.Length > 0
+                                      && (StageRunner.FindActorCharacter(action.Toward.Name) is not Character target || target.IsDead())
+                                      && StageRunner.Instance?.FindFigure(action.Toward.Name) == null;
+                    if (_index >= action.Count || targetDown)
                     {
-                        if (!player.InAttack()) Finish("attacks done", null);
+                        // A bow counts as in attack while it can draw again; its shots are done once the last arrow is loosed.
+                        bool bowDone = player.GetCurrentWeapon() is ItemDrop.ItemData held && held.m_shared.m_attack.m_bowDraw && !player.IsDrawingBow();
+                        if (!player.InAttack() || bowDone) Finish(targetDown && _index < action.Count ? "attacks done, target down" : "attacks done", null);
                         break;
                     }
                     string kind = action.Secondary ? "secondary" : "primary";
+                    if (!action.Secondary && player.GetCurrentWeapon() is ItemDrop.ItemData bow && bow.m_shared.m_attack.m_bowDraw)
+                    {
+                        // A bow draws while the button is held and shoots on release: hold it for hold=s, then let go.
+                        if (!_waitingForEnd)
+                        {
+                            _waitingForEnd = true;
+                            _pressStart = Time.time;
+                            attack = true;
+                            StageRunner.Instance?.Log(this, $"draws {bow.m_shared.m_name} {_index + 1}/{action.Count} for {action.Hold:F2} s");
+                            Windup(player);
+                        }
+                        if (Time.time - _pressStart < action.Hold)
+                        {
+                            attackHold = true;
+                            break;
+                        }
+                        StageRunner.Instance?.Log(this, $"looses shot {_index + 1}/{action.Count}");
+                        _waitingForEnd = false;
+                        _index++;
+                        _nextStart = Time.time + Mathf.Max(action.Gap, 0.4f);
+                        break;
+                    }
                     if (!_waitingForEnd)
                     {
                         // A new press: hold the button until the game starts a new swing. A press made during a swing
@@ -736,7 +771,7 @@ namespace cameraTools.Staging
                     break;
                 }
                 case StageMode.Block:
-                    if (Action!.Toward != null) TurnToward(player, Action.Toward.Ground() - Position);
+                    if (Action!.Toward != null && Action.Toward.Present) TurnToward(player, Action.Toward.Ground() - Position);
                     else if (OpponentCharacter is Character blocking) TurnToward(player, blocking.transform.position - Position);
                     block = true;
                     if (UntilFired() || Time.time > _deadline) Finish("block done", null);

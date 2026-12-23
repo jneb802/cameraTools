@@ -124,7 +124,7 @@ namespace cameraTools.Staging
         }
     }
 
-    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote, Light, Open, Work, Anim }
+    internal enum FigureMode { Hold, Face, Walk, Sit, Craft, Emote, Light, Open, Work, Anim, Attack, Block, Dodge }
 
     /// <summary>
     /// A fake player: a copy of the player prefab with every gameplay script removed (the replay's character copy,
@@ -134,7 +134,7 @@ namespace cameraTools.Staging
     /// player logs out and when the world reloads. The replay recorder samples it like a character under the key
     /// (<see cref="User"/>, <see cref="Key"/>), so it plays in replays and renders.
     /// </summary>
-    internal sealed class StagedFigure : MonoBehaviour, IStageActor
+    internal sealed partial class StagedFigure : MonoBehaviour, IStageActor
     {
         /// <summary>The user part of every fake player's replay key. No game peer has this id.</summary>
         public const long User = 0x63745F666967;
@@ -245,7 +245,7 @@ namespace cameraTools.Staging
         private bool _emoteLoop;
         private float _emoteAt;
 
-        public bool Busy => Mode is FigureMode.Walk or FigureMode.Face or FigureMode.Light or FigureMode.Open && _action != null && _action.Loop.Length == 0;
+        public bool Busy => Mode is FigureMode.Walk or FigureMode.Face or FigureMode.Light or FigureMode.Open or FigureMode.Attack or FigureMode.Block or FigureMode.Dodge && _action != null && _action.Loop.Length == 0;
 
         public Vector3 Position => transform.position;
         public Vector3 AimPoint => transform.position + Vector3.up;
@@ -447,6 +447,23 @@ namespace cameraTools.Staging
                     ShowEquipment();
                     runner.ActionFinished(action);
                     return;
+                case "attack":
+                case "press":
+                    EndState();
+                    StartAttack(action);
+                    Begin(action, FigureMode.Attack);
+                    return;
+                case "block":
+                case "parry":
+                    EndState();
+                    StartBlock(action);
+                    Begin(action, FigureMode.Block);
+                    return;
+                case "dodge":
+                    EndState();
+                    StartDodge(action);
+                    Begin(action, FigureMode.Dodge);
+                    return;
                 default:
                     throw new InvalidOperationException($"A fake player cannot {action.Do}; it can {string.Join(", ", StageAction.FigureKinds)}");
             }
@@ -491,6 +508,7 @@ namespace cameraTools.Staging
             _doors.Clear();
             CloseChest();
             _swing = "";
+            EndCombat();
             if (_emote.Length > 0)
             {
                 if (_emoteBool) _animator.SetBool("emote_" + _emote, false);
@@ -1107,11 +1125,20 @@ namespace cameraTools.Staging
                 case FigureMode.Face:
                     if (Turn(_look, dt) < 1f) Finish("faced");
                     break;
+                case FigureMode.Attack:
+                    StepAttack(dt);
+                    break;
+                case FigureMode.Block:
+                    StepBlock(dt);
+                    break;
+                case FigureMode.Dodge:
+                    StepDodge(dt);
+                    break;
                 default:
                     Turn(_look, dt);
                     break;
             }
-            if (Mode != FigureMode.Walk) _speed = Mathf.MoveTowards(_speed, 0f, Acceleration * dt);
+            if (Mode != FigureMode.Walk && !Approaching) _speed = Mathf.MoveTowards(_speed, 0f, Acceleration * dt);
             _animator.SetFloat(ForwardSpeed, _speed);
             _animator.SetFloat(SidewaySpeed, 0f);
             _animator.SetFloat(TurnSpeed, 0f);
@@ -1239,7 +1266,7 @@ namespace cameraTools.Staging
             Position = transform.position,
             Rotation = transform.rotation,
             ForwardSpeed = _speed,
-            AnimBools = EntitySnapshot.PackBools(false, true, false, false, false, false, false),
+            AnimBools = EntitySnapshot.PackBools(false, true, false, false, false, false, Mode == FigureMode.Block),
             StateF = AnimationState,
             StateI = AnimationState
         };
@@ -1293,6 +1320,7 @@ namespace cameraTools.Staging
                 FigureMode.Open when _doors.Count > 0 => $" door={Names(_doors)}",
                 FigureMode.Open when _chest != null => $" chest={Utils.GetPrefabName(_chest.gameObject)}",
                 FigureMode.Work => $" swing={_swing}",
+                FigureMode.Attack or FigureMode.Block or FigureMode.Dodge => CombatStatus(),
                 FigureMode.Emote => $" emote={_emote}{(_emoteLoop ? " loop" : "")}",
                 FigureMode.Anim when _clip?.Clip != null => $" clip={_clip.Clip.name}{(_clip.Fit != null ? " contact=" + _clip.Fit.Contact : "")}{(_clip.Prop != null ? " prop=" + _clip.Prop.Fit.Item : "")}",
                 _ => ""

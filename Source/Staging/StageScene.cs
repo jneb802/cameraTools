@@ -47,6 +47,9 @@ namespace cameraTools.Staging
             return marker.Kind == MarkerKind.Shot ? marker.cameraPosition : anchor;
         }
 
+        /// <summary>False when the target names an actor that is gone (a creature that died and was removed).</summary>
+        public bool Present => Point != null || StageRoom.IsRoomName(Name) || StageRunner.ActorPosition(Name) != null || MarkerStore.Find(Name) != null;
+
         /// <summary>The point to aim at: an actor's body centre, otherwise the ground point raised 1 m.</summary>
         public Vector3 AimPoint()
         {
@@ -192,7 +195,7 @@ namespace cameraTools.Staging
             "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "open", "work", "anim"
         };
         /// <summary>What a fake player can do.</summary>
-        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "open", "work", "anim", "equip", "unequip", "sheathe", "draw" };
+        public static readonly string[] FigureKinds = { "hold", "place", "face", "walk", "sit", "craft", "emote", "light", "open", "work", "anim", "equip", "unequip", "sheathe", "draw", "attack", "press", "block", "parry", "dodge" };
         /// <summary>What only a fake player can do.</summary>
         public static readonly string[] FigureOnly = { "sit", "craft", "emote", "light", "open", "work", "anim" };
         /// <summary>Moves that set the feet relative to the opponent.</summary>
