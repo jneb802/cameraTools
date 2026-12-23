@@ -162,6 +162,16 @@ namespace cameraTools.Replay.Builds
             return slope.magnitude > 1e-5f ? slope / slope.magnitude : Vector3.zero;
         }
 
+        /// <summary>
+        /// A segment that goes mostly up or down, or nowhere. Its curve bows a little to the sides, and a nose that followed
+        /// the bow would turn the build around during a takeoff.
+        /// </summary>
+        private bool Climbs(int segment)
+        {
+            Vector3 way = _points[segment + 1] - _points[segment];
+            return Math.Sqrt(way.x * way.x + way.z * way.z) <= 0.25 * way.magnitude;
+        }
+
         private void Measure(int segment)
         {
             float[] arc = new float[Steps + 1];
@@ -256,8 +266,9 @@ namespace cameraTools.Replay.Builds
         {
             int count = Math.Max(2, (int)Math.Ceiling(duration * Rate) + 1);
             float[] headings = new float[count], pitches = new float[count], speeds = new float[count];
-            float? heading = null;
-            int firstHeading = -1;
+            float heading = _spec.nose;
+            bool[] climbs = new bool[Math.Max(1, _points.Length - 1)];
+            for (int segment = 0; segment < _points.Length - 1; segment++) climbs[segment] = Climbs(segment);
             for (int index = 0; index < count; index++)
             {
                 float time = Math.Min(index / Rate, duration);
@@ -269,17 +280,12 @@ namespace cameraTools.Replay.Builds
                 speeds[index] = speed;
                 MaxSpeed = Math.Max(MaxSpeed, speed);
                 float level = (float)Math.Sqrt(direction.x * direction.x + direction.z * direction.z);
-                // A straight climb or a hold has no direction over the ground: keep the last one.
-                if (_spec.face == "path" && level > 0.05f)
-                {
-                    float angle = (float)(Math.Atan2(direction.x, direction.z) * 180.0 / Math.PI);
-                    heading = heading is float last ? last + Delta(last, angle) : angle;
-                    if (firstHeading < 0) firstHeading = index;
-                }
-                headings[index] = heading ?? _spec.nose;
+                // A climb or a hold has no direction over the ground: keep the last one, at the start the recorded one.
+                if (_spec.face == "path" && level > 0.05f && !climbs[segment])
+                    heading += Delta(heading, (float)(Math.Atan2(direction.x, direction.z) * 180.0 / Math.PI));
+                headings[index] = heading;
                 pitches[index] = _spec.climb * level * (float)(Math.Asin(Clamp(direction.y, -1f, 1f)) * 180.0 / Math.PI);
             }
-            for (int index = 0; index < firstHeading; index++) headings[index] = headings[firstHeading];
             headings = Smooth(headings);
             pitches = Smooth(pitches);
             float[] banks = new float[count];

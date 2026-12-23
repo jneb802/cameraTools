@@ -18,6 +18,7 @@ internal static class Tests
         Run("a hold stands still and keeps its direction", Hold);
         Run("a build that stands on the ground does not bob", LandedStill);
         Run("a vertical climb keeps the nose level", VerticalClimb);
+        Run("a takeoff keeps the recorded direction until the build flies off", Takeoff);
         Run("a key yaw is reached the short way", KeyYaw);
         Run("the same input gives the same poses", Repeatable);
         Run("bad files are refused", Refusals);
@@ -134,6 +135,15 @@ internal static class Tests
     {
         BuildPath path = Build(Still(Key(0f, 0, 0, 0), Key(5f, 0, 30, 0)));
         Check(path.Rotations.All(r => Math.Abs(r.w) > 0.9999f), "the build turns while it climbs straight up");
+    }
+
+    private static void Takeoff()
+    {
+        PathSpec spec = Still(Key(2f, 0, 0, 0), Key(4f, 0, 14, 0), Key(8f, 40, 22, -20, 14f), Key(null, 110, 16, -45));
+        spec.nose = 90f;
+        BuildPath path = Build(spec);
+        for (int i = 0; i < Index(3.4f); i++) Close(path.Rotations[i].y, (float)Math.Sin(Math.PI / 4.0), 0.01f, $"turn at {i / 120f:F2} s");
+        Check(path.Rotations.All(r => r.y > 0.6f), "the build turns around during the takeoff");
     }
 
     private static void KeyYaw()

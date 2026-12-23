@@ -52,6 +52,7 @@ namespace cameraTools.Replay.Builds
         private readonly List<ParticleSystem> _particles = new();
         private readonly List<Cloth> _cloths = new();
         private readonly List<Material> _materials = new();
+        private readonly SkyCover _sky;
         // Each piece's box around the pivot, with the nose toward +Z.
         private readonly List<Bounds> _boxes = new();
         private float _last = float.NaN;
@@ -64,6 +65,7 @@ namespace cameraTools.Replay.Builds
         {
             File = file;
             Count = parts.Count;
+            _sky = new SkyCover(_materials);
             List<Bounds> bounds = parts.Select(part => Box(part.Object)).ToList();
             Rest = bounds[0];
             foreach (Bounds box in bounds) { Bounds rest = Rest; rest.Encapsulate(box); Rest = rest; }
@@ -205,6 +207,7 @@ namespace cameraTools.Replay.Builds
             foreach (Original original in _originals) Hide(original);
             Track.Sample(Mathf.Clamp(time, Track.Start, Track.End), out Vector3 feet, out Quaternion rotation);
             Root.transform.SetPositionAndRotation(feet + Vector3.up * Track.Height * 0.5f, rotation);
+            _sky.Draw(Root.transform.position);
             foreach (Lamp lamp in _lamps)
             {
                 float phase = lamp.Phase + time * lamp.FlickerSpeed;
@@ -337,6 +340,7 @@ namespace cameraTools.Replay.Builds
             if (Root != null) UnityEngine.Object.Destroy(Root);
             foreach (Material material in _materials) UnityEngine.Object.Destroy(material);
             _materials.Clear();
+            _sky.Dispose();
         }
     }
 }
