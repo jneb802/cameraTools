@@ -47,6 +47,7 @@ namespace cameraTools.Replay.Shots
         private bool _dofWasEnabled;
         // The running shot's props; not built while the pixel pass measures, so they never count as something in front of an actor.
         private ShotProps? _props;
+        private ShotLights? _lights;
         private bool _pixelPass;
 
         internal sealed class RenderOptions
@@ -158,6 +159,7 @@ namespace cameraTools.Replay.Shots
             cameraTools.Markers.PathPlayer.Stop();
             ClearProps();
             if (!_pixelPass) _props = new ShotProps(evaluator.Shot, player.Tracks);
+            if (!_pixelPass && evaluator.Shot.lighting is LightingSpec lighting) _lights = new ShotLights(lighting, evaluator);
             _evaluator = evaluator;
             _mode = mode;
             _at = new ShotTime(Clamp(time), 0f, evaluator.FreezeAt(Clamp(time)) != null);
@@ -201,6 +203,8 @@ namespace cameraTools.Replay.Shots
         {
             _props?.Dispose();
             _props = null;
+            _lights?.Dispose();
+            _lights = null;
         }
 
         internal string Status()
@@ -342,6 +346,7 @@ namespace cameraTools.Replay.Shots
             if (!ReplayPlayer.IsPlaying) { _mode = Mode.Idle; _evaluator = null; SetTimeScale(1f); ClearProps(); return; }
             Apply(_at, _mode == Mode.Render ? 1f / Mathf.Max(1, _render?.Fps ?? 60) : Time.unscaledDeltaTime, smooth: _mode != Mode.Hold || _hasSmoothLook);
             _props?.Update(_at.Replay);
+            _lights?.Update(_at.Replay);
         }
 
         private void Apply(ShotTime at, float delta, bool smooth)

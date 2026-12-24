@@ -50,6 +50,8 @@ namespace cameraTools.Replay.Shots
         /// <summary>Build moves the shot needs. They must be loaded with ct_build_move; the shot is refused without them.</summary>
         public List<string> moves = new();
         public DofSettings? dof;
+        /// <summary>Lights, fog and ambient light that exist only in this shot. See <see cref="LightingSpec"/>.</summary>
+        public LightingSpec? lighting;
         /// <summary>What the shot is meant to show; the check measures framing against it. See <see cref="FramingSpec"/>.</summary>
         public FramingSpec? framing;
         /// <summary>Free text for the agent or editor: what the shot is for.</summary>
@@ -224,6 +226,15 @@ namespace cameraTools.Replay.Shots
             }
             foreach (string actor in Shot.keepInFrame) _tracks.Get(actor);
             foreach (PropSpec prop in Shot.props) ShotProps.Validate(prop, _tracks);
+            if (Shot.lighting is LightingSpec lighting)
+            {
+                ShotLights.Validate(lighting);
+                foreach (LightSpec light in lighting.lights)
+                {
+                    ValidatePoint(light.position!, Shot.start);
+                    if (light.lookAt != null) ValidatePoint(light.lookAt, Shot.start);
+                }
+            }
             foreach (SpeedKey key in Shot.speed)
                 if (key.speed < 0.05f || key.speed > ReplayPlayer.MaxSpeed) throw new ArgumentException($"Speed {key.speed} at {key.t} must be from 0.05 to {ReplayPlayer.MaxSpeed}");
             foreach (FreezeKey freeze in Shot.freezes)
@@ -300,7 +311,7 @@ namespace cameraTools.Replay.Shots
 
         internal float Height(ActorTrack track) => _heights.TryGetValue((track.User, track.Id), out float height) && height > 0f ? height : 1.8f;
 
-        private Vector3 Position(JToken token, float time)
+        internal Vector3 Position(JToken token, float time)
         {
             if (token is JArray) return Vector(token, Vector3.zero);
             if (Mix(token) is (JToken a, JToken b, float weight)) return Vector3.Lerp(Position(a, time), Position(b, time), weight);
@@ -316,7 +327,7 @@ namespace cameraTools.Replay.Shots
             return position + offset;
         }
 
-        private Vector3 Look(JToken token, float time)
+        internal Vector3 Look(JToken token, float time)
         {
             if (token is JArray) return Vector(token, Vector3.zero);
             if (Mix(token) is (JToken a, JToken b, float weight)) return Vector3.Lerp(Look(a, time), Look(b, time), weight);
