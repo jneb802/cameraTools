@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>netstandard2.1</TargetFramework><AssemblyName>CaptureArmorNames</AssemblyName><LangVersion>latest</LangVersion><V>$(HOME)/Library/Application Support/Steam/steamapps/common/Valheim</V></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(V)/BepInEx/core/BepInEx.dll" Private="false" /><Reference Include="$(V)/BepInEx/core/0Harmony.dll" Private="false" />
+    <Reference Include="$(V)/valheim.app/Contents/Resources/Data/Managed/UnityEngine.dll" Private="false" /><Reference Include="$(V)/valheim.app/Contents/Resources/Data/Managed/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(V)/valheim.app/Contents/Resources/Data/Managed/assembly_valheim.dll" Private="false" />
+  </ItemGroup>
+</Project>
