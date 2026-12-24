@@ -76,6 +76,7 @@ namespace cameraTools
             gameObject.AddComponent<StageGuides>();
             CreativeZoneCameraController.RegisterCommands();
             ReplayCommands.Register();
+            cameraTools.Replay.Builds.BuildMoves.Register();
             AgentCommands.Register();
             HideCommands.Register();
             cameraTools.Replay.Shots.ShotCommands.Register();

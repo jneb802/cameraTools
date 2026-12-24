@@ -23,7 +23,8 @@ namespace cameraTools.Replay.Shots
             return minimum;
         }
 
-        private static float Gap(Vector3 point)
+        /// <summary>Metres from the terrain up to a point; infinite where no terrain is loaded.</summary>
+        internal static float Gap(Vector3 point)
         {
             if (!ReplaySession.Active && ZoneSystem.instance != null)
             {

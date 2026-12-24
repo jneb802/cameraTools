@@ -56,6 +56,7 @@ namespace cameraTools
             "ct_trails <on|off|status> [user:id ...] - actor paths with a tick every second, deaths and hits. ct_screenshot [file] --overlays keeps them in a screenshot.",
             "ct_replay map [time|from-to] [sizeMeters] [pixels] - overhead PNG of the fight with a pixel-to-world JSON. ct_replay scene-export [margin] - <file>.scene.json heights and obstacles.",
             "ct_fov [degrees|reset] - field of view.",
+            "ct_build_move load <file> | unload [name] | status | path <name> [seconds] - fly a whole build along a path in the playing replay (move files in BepInEx/config/cameraTools/moves). Copies of the pieces move and the pieces are hidden; unload shows them again. Its name is an actor for rigs, lookAt and solve. A shot names it in \"moves\".",
             "ct_shot play <file> [from] | stop | status - play a shot file (BepInEx/config/cameraTools/shots) in step with the replay clock.",
             "ct_shot check <file> [aspect] [--every-frame [fps]] - report blocked views, camera under ground or inside objects, actors leaving the frame, camera too close; ERROR when the shot's area is not loaded.",
             "ct_shot preview <file> [times...|count N] [--overlays] - stills at replay times (ACCEPTED; poll ct_shot status until mode=idle).",

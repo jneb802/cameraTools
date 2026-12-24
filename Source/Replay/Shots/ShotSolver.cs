@@ -371,7 +371,7 @@ namespace cameraTools.Replay.Shots
                 replay = _replay, name = _intent.name + suffix, start = (float)Math.Round(start, 3), end = (float)Math.Round(end, 3), camera = keys,
                 lookSmoothing = _intent.lookSmoothing ?? (_intent.move switch { "orbit" => 0f, "locked" => 0f, "track" => 0.25f, "static" => 0.15f, _ => 0.2f }),
                 keepInFrame = _partner != null ? new List<string> { _intent.subject, _intent.partner! } : new List<string> { _intent.subject },
-                hide = _intent.hide, props = _intent.props, speed = _intent.speed, shakeOnEvents = _intent.shakeOnEvents,
+                hide = _intent.hide, props = _intent.props, moves = _replayPlayer.Builds!.All.Select(move => move.Name).ToList(), speed = _intent.speed, shakeOnEvents = _intent.shakeOnEvents,
                 framing = new FramingSpec
                 {
                     subject = _intent.subject, partner = _intent.partner, size = size == SizeName(_intent.size) ? (_intent.size ?? "full") : size, place = _intent.place,

@@ -39,6 +39,24 @@ namespace cameraTools.Replay
                 }
         }
 
+        internal void Add((long, uint) id, string label, float start)
+        {
+            _ids.Add(id);
+            Labels.Add(label);
+            _starts.Add(start);
+        }
+
+        internal void Remove((long, uint) id)
+        {
+            int index = _ids.IndexOf(id);
+            if (index < 0) return;
+            if (_aim == id || _attachment == id) Clear();
+            _ids.RemoveAt(index);
+            Labels.RemoveAt(index);
+            _starts.RemoveAt(index);
+            if (Selected >= index && Selected > 0) Selected--;
+        }
+
         private GameObject? Get((long, uint) id) => ReplayPlayer.Instance.FindTarget(id.Item1, id.Item2);
 
         public void SeekToSelected()

@@ -254,7 +254,7 @@ namespace cameraTools.Replay
             GameObject? shown = player.FindTarget(track.User, track.Id);
             string live = shown != null ? $" shown={F(shown.transform.position.x)},{F(shown.transform.position.y)},{F(shown.transform.position.z)}" : " shown=none";
             return $"actor={actor} present=true time={time:F3} position={F(position.x)},{F(position.y)},{F(position.z)} yaw={F(rotation.eulerAngles.y)} " +
-                $"health={(health.HasValue ? F(health.Value) : "unknown")} prefab={player.File.Info.PrefabName(track.Prefab)}{live}";
+                $"health={(health.HasValue ? F(health.Value) : "unknown")} prefab={track.Label ?? player.File.Info.PrefabName(track.Prefab)}{live}";
         }
 
         private static string F(float value) => value.ToString("F2", CultureInfo.InvariantCulture);

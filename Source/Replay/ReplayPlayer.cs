@@ -14,7 +14,9 @@ namespace cameraTools.Replay
         private GhostManager? _ghostManager;
 
         /// <summary>The world ghosts of the overlay replay that exist now.</summary>
-        internal IEnumerable<GameObject> WorldGhosts() => _ghostManager?.WorldGhostObjects() ?? System.Linq.Enumerable.Empty<GameObject>();
+        internal IEnumerable<(long User, uint Id, GameObject Object)> WorldGhosts() => _ghostManager?.WorldGhostObjects() ?? System.Linq.Enumerable.Empty<(long, uint, GameObject)>();
+        /// <summary>The builds that move along a path in this replay; null when no replay plays.</summary>
+        internal Builds.BuildMoves? Builds { get; private set; }
         private float _playbackTime;
         private float _playbackSpeed = 1f;
         private bool _paused;
@@ -89,13 +91,14 @@ namespace cameraTools.Replay
                     string kind = entity.Kind == 2 ? "ragdoll" : entity.Kind == 3 ? "drop" : entity.IsProjectile ? "projectile" : "actor";
                     targets[(entity.ZdoUserID, entity.ZdoID)] = $"{entity.ZdoUserID}:{entity.ZdoID} {kind} {_replay.Info.PrefabName(entity.PrefabHash)}";
                 }
+            foreach (Builds.BuildMove move in Builds!.All) targets[(move.Track.User, move.Track.Id)] = $"{move.Track.Key} build {move.Name}";
             return string.Join("; ", targets.Values);
         }
         public void Follow(long user, uint id, Vector3 offset, bool local)
         {
             if (!IsPlaying) throw new InvalidOperationException("Start a replay first");
             if (offset.sqrMagnitude < 0.001f) throw new ArgumentException("Camera offset must be nonzero");
-            bool found = false;
+            bool found = Builds!.Root(user, id) != null;
             foreach (ReplayFrame frame in _replay!.Frames)
                 if (frame.Entities.Exists(entity => entity.ZdoUserID == user && entity.ZdoID == id)) { found = true; break; }
             if (!found) throw new ArgumentException("Recorded target does not exist; use ct_replay targets");
@@ -178,6 +181,7 @@ namespace cameraTools.Replay
             _ghostManager = new GhostManager(replay);
             _media = new ReplayMediaPlayer(replay, Tracks);
             CameraRig = new ReplayCameraRig(replay);
+            Builds = new Builds.BuildMoves(this);
             Music = new ReplayMusic();
             _playbackTime = 0f;
             _playbackSpeed = 1f;
@@ -225,6 +229,9 @@ namespace cameraTools.Replay
             if (!IsPlaying)
                 return;
 
+            // First, while the objects the moves hide still exist.
+            Builds?.Clear();
+            Builds = null;
             CameraRig?.Clear();
             CameraRig = null;
             Music?.Dispose();
@@ -440,6 +447,7 @@ namespace cameraTools.Replay
                         if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || ReplayRecorder.LooseDrop(view) != null))
                             Hide(view.gameObject);
             }
+            Builds?.Update(_playbackTime);
             CameraRig?.Update();
             Music?.Update(_playbackTime, _playbackSpeed, _paused);
             if (_recordedCamera) ApplyRecordedCamera(frameA, frameB, t);
@@ -469,10 +477,14 @@ namespace cameraTools.Replay
         /// <summary>The object showing a recorded entity: its copy, or the real object the session rebuilt.</summary>
         internal GameObject? FindTarget(long user, uint id)
         {
-            GameObject? ghost = _ghostManager?.GetWorldGhostObject(user, id);
+            GameObject? ghost = Builds?.Root(user, id) ?? _ghostManager?.GetWorldGhostObject(user, id);
             if (ghost != null || _scene == null || !_scene.Contains(user, id) || ZNetScene.instance == null) return ghost;
             return ZNetScene.instance.FindInstance(new ZDOID(user, id));
         }
+
+        /// <summary>The object that shows a placed piece now: the replay's copy, or the piece in the world.</summary>
+        internal GameObject? ShownPiece(long user, uint id) =>
+            _ghostManager?.GetWorldGhostObject(user, id) ?? (ZNetScene.instance != null ? ZNetScene.instance.FindInstance(new ZDOID(user, id)) : null);
 
         private void Hide(GameObject root)
         {
