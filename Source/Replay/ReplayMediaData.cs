@@ -10,6 +10,13 @@ namespace cameraTools.Replay
         public List<ParticleState> Particles = new();
         public List<TrailState> Trails = new();
         public List<LightState> Lights = new();
+
+        internal VisualState WithNodes(List<BonePose> nodes)
+        {
+            VisualState copy = (VisualState)MemberwiseClone();
+            copy.Nodes = nodes;
+            return copy;
+        }
     }
 
     public sealed class ParticleState

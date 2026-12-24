@@ -145,11 +145,13 @@ namespace cameraTools.Replay
             return ghost;
         }
 
-        internal void ApplyVisual(EntitySnapshot a, EntitySnapshot b, float fraction)
+        internal void ApplyVisual(EntitySnapshot before, EntitySnapshot a, EntitySnapshot b, EntitySnapshot after, float fraction, MotionCurve curve)
         {
             if (a.Visual != null && _ghosts.TryGetValue(a.ZdoUserID, out Dictionary<uint, GhostInstance> entries)
                 && entries.TryGetValue(a.ZdoID, out GhostInstance ghost))
             {
+                if (a.Visual.Nodes.Count > 0)
+                    ghost.Visual.ApplyNodes((before.Visual ?? a.Visual).Nodes, a.Visual.Nodes, (b.Visual ?? a.Visual).Nodes, (after.Visual ?? b.Visual ?? a.Visual).Nodes, curve);
                 ghost.Visual.Apply(a.Visual, b.Visual ?? a.Visual, fraction);
                 if (!ghost.OwnsObject)
                 {
@@ -251,25 +253,35 @@ namespace cameraTools.Replay
                 ghost.Animator.SetTrigger(triggerName);
         }
 
-        public void ApplyPose(EntitySnapshot a, EntitySnapshot b, float fraction)
+        internal void ApplyPose(EntitySnapshot before, EntitySnapshot a, EntitySnapshot b, EntitySnapshot after, MotionCurve curve)
         {
             if (a.Pose == null || a.Pose.Count == 0 || !_ghosts.TryGetValue(a.ZdoUserID, out Dictionary<uint, GhostInstance> entries)
                 || !entries.TryGetValue(a.ZdoID, out GhostInstance ghost)) return;
             if (ghost.Animator != null) ghost.Animator.enabled = false;
+            curve = curve.With(before.Pose?.Count == a.Pose.Count, after.Pose?.Count == a.Pose.Count);
             for (int index = 0; index < a.Pose.Count; index++)
             {
-                BonePose first = a.Pose[index];
-                BonePose second = b.Pose != null && index < b.Pose.Count && b.Pose[index].Path == first.Path ? b.Pose[index] : first;
-                if (!ghost.Bones.TryGetValue(first.Path, out Transform bone) || bone == null)
+                BonePose p1 = a.Pose[index];
+                BonePose p2 = b.Pose != null && index < b.Pose.Count && b.Pose[index].Path == p1.Path ? b.Pose[index] : p1;
+                BonePose p0 = before.Pose != null && index < before.Pose.Count ? before.Pose[index] : p1;
+                BonePose p3 = after.Pose != null && index < after.Pose.Count ? after.Pose[index] : p2;
+                if (!ghost.Bones.TryGetValue(p1.Path, out Transform bone) || bone == null)
                 {
-                    bone = ghost.GameObject.transform.Find(first.Path);
+                    bone = ghost.GameObject.transform.Find(p1.Path);
                     if (bone == null) continue;
-                    ghost.Bones[first.Path] = bone;
+                    ghost.Bones[p1.Path] = bone;
                 }
-                bone.localPosition = Vector3.Lerp(first.Position, second.Position, fraction);
-                bone.localRotation = Quaternion.Slerp(first.Rotation, second.Rotation, fraction);
-                bone.localScale = Vector3.Lerp(first.Scale, second.Scale, fraction);
+                bone.localPosition = curve.At(p0.Position, p1.Position, p2.Position, p3.Position);
+                bone.localRotation = curve.At(p0.Rotation, p1.Rotation, p2.Rotation, p3.Rotation);
+                bone.localScale = curve.At(p0.Scale, p1.Scale, p2.Scale, p3.Scale);
             }
+        }
+
+        internal void BlendDeath(DeathHandover death, float time)
+        {
+            if (_ghosts.TryGetValue(death.Body.ZdoUserID, out Dictionary<uint, GhostInstance> entries)
+                && entries.TryGetValue(death.Body.ZdoID, out GhostInstance ghost) && ghost.GameObject != null)
+                death.Blend(ghost.GameObject.transform, time);
         }
 
         public GameObject? GetOrCreateWorldGhost(long userID, uint objectID, int prefabHash, Vector3 position, Quaternion rotation)
