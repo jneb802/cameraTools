@@ -36,6 +36,7 @@ namespace cameraTools
         public static ConfigEntry<int> ReplaySampleRate = null!;
         public static ConfigEntry<KeyboardShortcut> HighlightKey = null!;
         public static ConfigEntry<string> ReplayHiddenEffects = null!;
+        public static ConfigEntry<float> ReplayDeathBlend = null!;
 
         public void Awake()
         {
@@ -54,6 +55,9 @@ namespace cameraTools
                 "While watching a replay, tags the current moment and camera view as a highlight");
             ReplayHiddenEffects = Config.Bind("Replay", "HiddenEffects", "",
                 "Recorded effect prefabs and audio clips that replays, replay sessions, shot previews and renders leave out, comma-separated (for example vfx_Burning). Recordings keep them. Set with ct_replay effects hide/show.");
+            ReplayDeathBlend = Config.Bind("Replay", "DeathBlendSeconds", 0f,
+                new ConfigDescription("Seconds of game time in which a creature that dies blends from its last pose to its ragdoll. 0 shows the kill as recorded, with the game's jump to the ragdoll's first pose. Use about 0.15 for kills in slow motion. Applies when a replay loads.",
+                    new AcceptableValueRange<float>(0f, 0.5f)));
 
             MarkerMode.BindConfig(Config);
 

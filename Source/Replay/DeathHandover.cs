@@ -7,11 +7,11 @@ namespace cameraTools.Replay
     /// Joins a character that dies to the ragdoll that replaces it. The game makes the ragdoll in its prefab's pose, so the
     /// body jumps to another pose within one frame, and it often pauses for some frames to make it, so the recording has no
     /// samples there. In slow motion this shows as a freeze and a jump. Playback shows the ragdoll from the character's
-    /// last sample on, starts it in the character's last pose and blends to the recorded ragdoll in <see cref="Seconds"/>.
+    /// last sample on, starts it in the character's last pose and blends to the recorded ragdoll
+    /// in the time of the Replay.DeathBlendSeconds setting. At 0, the default, playback shows the kill as recorded.
     /// </summary>
     internal sealed class DeathHandover
     {
-        internal const float Seconds = 0.25f;
         private const float MaxPause = 0.3f;
         private const float MaxDistance = 0.5f;
 
@@ -20,17 +20,20 @@ namespace cameraTools.Replay
         internal readonly float Time;
         /// <summary>The ragdoll's first sample.</summary>
         internal readonly EntitySnapshot Body;
+        private readonly float _seconds;
 
         private Transform? _root;
         private readonly List<(Transform Bone, Vector3 Position, Quaternion Rotation)> _bones = new();
         private (Vector3 Position, Quaternion Rotation)[] _recorded = System.Array.Empty<(Vector3, Quaternion)>();
 
-        private DeathHandover(EntitySnapshot living, float time, EntitySnapshot body) { Living = living; Time = time; Body = body; }
+        private DeathHandover(EntitySnapshot living, float time, EntitySnapshot body, float seconds) { Living = living; Time = time; Body = body; _seconds = seconds; }
 
         /// <summary>The handovers of a recording, by the key of the character and by the key of the ragdoll.</summary>
         internal static Dictionary<(long, uint), DeathHandover> Find(ReplayFile replay)
         {
             Dictionary<(long, uint), DeathHandover> found = new();
+            float seconds = cameraToolsPlugin.ReplayDeathBlend.Value;
+            if (seconds <= 0f) return found;
             HashSet<(long, uint)> seen = new();
             for (int f = 0; f < replay.Frames.Count; f++)
             {
@@ -46,7 +49,7 @@ namespace cameraTools.Replay
                         if (living.Kind != 0 || living.IsProjectile || living.Pose == null || living.Pose.Count == 0 || found.ContainsKey(key)
                             || Vector3.Distance(living.Position, body.Position) > MaxDistance
                             || frame.Entities.Exists(entity => (entity.ZdoUserID, entity.ZdoID) == key)) continue;
-                        found[key] = found[(body.ZdoUserID, body.ZdoID)] = new DeathHandover(living, last.Time, body);
+                        found[key] = found[(body.ZdoUserID, body.ZdoID)] = new DeathHandover(living, last.Time, body, seconds);
                         break;
                     }
                 }
@@ -57,7 +60,7 @@ namespace cameraTools.Replay
         /// <summary>Moves the ragdoll's bones from the recorded pose back toward the character's last pose.</summary>
         internal void Blend(Transform root, float time)
         {
-            float left = 1f - Mathf.Clamp01((time - Time) / Seconds);
+            float left = 1f - Mathf.Clamp01((time - Time) / _seconds);
             if (left <= 0f || time < Time) return;
             // The blow moves the body at once, and it settles into the ragdoll's own motion.
             float weight = left * left;
