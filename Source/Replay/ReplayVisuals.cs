@@ -109,20 +109,27 @@ namespace cameraTools.Replay
             system.Pause(false);
         }
 
+        /// <summary>Moves the recorded nodes (a ragdoll's bones) along a smooth curve through four samples.</summary>
+        internal void ApplyNodes(List<BonePose> before, List<BonePose> first, List<BonePose> second, List<BonePose> after, MotionCurve curve)
+        {
+            curve = curve.With(before.Count == first.Count, after.Count == first.Count);
+            for (int i = 0; i < first.Count; i++)
+            {
+                BonePose p1 = first[i];
+                BonePose p2 = i < second.Count && second[i].Path == p1.Path ? second[i] : p1;
+                BonePose p0 = i < before.Count ? before[i] : p1, p3 = i < after.Count ? after[i] : p2;
+                Transform? node = Find(p1.Path);
+                if (node == null) continue;
+                node.localPosition = curve.At(p0.Position, p1.Position, p2.Position, p3.Position);
+                node.localRotation = curve.At(p0.Rotation, p1.Rotation, p2.Rotation, p3.Rotation);
+                node.localScale = curve.At(p0.Scale, p1.Scale, p2.Scale, p3.Scale);
+            }
+        }
+
         internal void Apply(VisualState first, VisualState second, float fraction)
         {
             if (_root == null) return;
             _root.transform.localScale = Vector3.Lerp(first.Scale, second.Scale, fraction);
-            for (int i = 0; i < first.Nodes.Count; i++)
-            {
-                BonePose a = first.Nodes[i];
-                BonePose b = i < second.Nodes.Count && second.Nodes[i].Path == a.Path ? second.Nodes[i] : a;
-                Transform? node = Find(a.Path);
-                if (node == null) continue;
-                node.localPosition = Vector3.Lerp(a.Position, b.Position, fraction);
-                node.localRotation = Quaternion.Slerp(a.Rotation, b.Rotation, fraction);
-                node.localScale = Vector3.Lerp(a.Scale, b.Scale, fraction);
-            }
             for (int i = 0; i < first.Particles.Count; i++)
             {
                 ParticleState state = first.Particles[i];

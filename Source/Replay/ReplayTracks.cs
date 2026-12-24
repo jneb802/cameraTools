@@ -34,10 +34,12 @@ namespace cameraTools.Replay
             if (index >= Times.Count - 1) { position = Positions[Times.Count - 1]; rotation = Rotations[Times.Count - 1]; return true; }
             float span = Times[index + 1] - Times[index];
             // A gap longer than a few samples means the entity left the recorded area and came back; do not blend across it.
-            if (span > 0.5f) { position = Positions[index]; rotation = Rotations[index]; return true; }
+            if (span > MotionCurve.MaxGap) { position = Positions[index]; rotation = Rotations[index]; return true; }
             float t = span > 0.0001f ? Mathf.Clamp01((time - Times[index]) / span) : 0f;
-            position = Vector3.Lerp(Positions[index], Positions[index + 1], t);
-            rotation = Quaternion.Slerp(Rotations[index], Rotations[index + 1], t);
+            int before = Mathf.Max(0, index - 1), after = Mathf.Min(Times.Count - 1, index + 2);
+            MotionCurve curve = new(t, Times[index] - Times[before], span, Times[after] - Times[index + 1]);
+            position = curve.At(Positions[before], Positions[index], Positions[index + 1], Positions[after]);
+            rotation = curve.At(Rotations[before], Rotations[index], Rotations[index + 1], Rotations[after]);
             return true;
         }
 

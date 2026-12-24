@@ -161,7 +161,7 @@ namespace cameraTools.Replay
                 ReadBody(legacyReader, legacyVersion, old);
                 old.Info.Duration = old.Duration;
                 old.SourcePath = path;
-                ProjectilePaths.Smooth(old);
+                Prepare(old);
                 return old;
             }
             ReplayFile replay = new ReplayFile();
@@ -171,8 +171,15 @@ namespace cameraTools.Replay
             using BinaryReader reader = new BinaryReader(compressed, Encoding.UTF8);
             ReadBody(reader, version, replay);
             replay.SourcePath = path;
-            ProjectilePaths.Smooth(replay);
+            Prepare(replay);
             return replay;
+        }
+
+        /// <summary>Corrects motion that the recorder sampled between the game's physics steps.</summary>
+        private static void Prepare(ReplayFile replay)
+        {
+            ProjectilePaths.Smooth(replay);
+            CharacterMotion.Correct(replay);
         }
 
         /// <summary>Reads only the description and preview image.</summary>

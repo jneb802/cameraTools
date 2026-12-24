@@ -117,6 +117,10 @@ namespace cameraTools.Replay
         private readonly HashSet<(long, uint)> _activeEntities = new HashSet<(long, uint)>();
         private readonly HashSet<(long, uint)> _currentEntities = new();
         private readonly Dictionary<(long, uint), EntitySnapshot> _frameBEntities = new();
+        // The samples before and after the window: a smooth curve needs them.
+        private readonly Dictionary<(long, uint), EntitySnapshot> _beforeEntities = new();
+        private readonly Dictionary<(long, uint), EntitySnapshot> _afterEntities = new();
+        private Dictionary<(long, uint), DeathHandover> _deaths = new();
 
         // Public accessors for timeline UI
         public float PlaybackTime => _playbackTime;
@@ -179,6 +183,9 @@ namespace cameraTools.Replay
             _highlights = null;
             Clock = null;
             _ghostManager = new GhostManager(replay);
+            _deaths = DeathHandover.Find(replay);
+            foreach (SceneObject item in replay.Scene)
+                if (_deaths.TryGetValue((item.User, item.Id), out DeathHandover death)) item.Destroyed = Mathf.Min(item.Destroyed, death.Time);
             _media = new ReplayMediaPlayer(replay, Tracks);
             CameraRig = new ReplayCameraRig(replay);
             Builds = new Builds.BuildMoves(this);
@@ -330,35 +337,48 @@ namespace cameraTools.Replay
 
             // Index frameB entities for quick lookup
             Dictionary<(long, uint), EntitySnapshot> frameBEntities = _frameBEntities;
-            frameBEntities.Clear();
-            foreach (var e in frameB.Entities)
-                frameBEntities[(e.ZdoUserID, e.ZdoID)] = e;
+            Index(frameB, frameBEntities);
+            ReplayFrame before = _replay.Frames[Mathf.Max(0, frameIndex - 1)];
+            ReplayFrame after = _replay.Frames[Mathf.Min(_replay.Frames.Count - 1, frameIndex + 2)];
+            Index(before, _beforeEntities);
+            Index(after, _afterEntities);
+            MotionCurve window = new(t, frameA.Time - before.Time, frameDuration, after.Time - frameB.Time);
 
             // Interpolate and update ghosts from frameA
             _scene?.Update(_playbackTime);
             _structures?.Update(_playbackTime);
-            foreach (var a in frameA.Entities)
+            foreach (EntitySnapshot recorded in frameA.Entities)
             {
+                EntitySnapshot a = recorded;
                 var key = (a.ZdoUserID, a.ZdoID);
+                // The ragdoll takes over at the character's last sample.
+                if (_deaths.TryGetValue(key, out DeathHandover death) && a.Kind == 0 && _playbackTime >= death.Time)
+                {
+                    a = death.Body;
+                    key = (a.ZdoUserID, a.ZdoID);
+                }
+                EntitySnapshot following = frameBEntities.TryGetValue(key, out EntitySnapshot inB) ? inB : a;
+                EntitySnapshot previous = _beforeEntities.TryGetValue(key, out EntitySnapshot inBefore) ? inBefore : a;
+                bool hasAfter = _afterEntities.TryGetValue(key, out EntitySnapshot inAfter);
+                EntitySnapshot later = hasAfter ? inAfter : following;
+                MotionCurve curve = window.With(_beforeEntities.ContainsKey(key), hasAfter);
+                Vector3 position = curve.At(previous.Position, a.Position, following.Position, later.Position);
+                Quaternion rotation = curve.At(previous.Rotation, a.Rotation, following.Rotation, later.Rotation);
                 if (_scene != null && _scene.Contains(a.ZdoUserID, a.ZdoID))
                 {
                     // Replayed as a real object; the recorded frames still control its motion.
-                    if (frameBEntities.TryGetValue(key, out EntitySnapshot next))
-                        _scene.Move(a.ZdoUserID, a.ZdoID, Vector3.Lerp(a.Position, next.Position, t), Quaternion.Slerp(a.Rotation, next.Rotation, t));
-                    else _scene.Move(a.ZdoUserID, a.ZdoID, a.Position, a.Rotation);
+                    _scene.Move(a.ZdoUserID, a.ZdoID, position, rotation);
                     if (a.Kind == 0 && !a.IsProjectile)
                     {
                         GameObject actor = ZNetScene.instance.FindInstance(new ZDOID(a.ZdoUserID, a.ZdoID));
                         if (actor != null)
                         {
-                            EntitySnapshot second = frameBEntities.TryGetValue(key, out EntitySnapshot sample) ? sample : a;
                             currentEntities.Add(key);
                             _ghostManager.BindCharacter(a.ZdoUserID, a.ZdoID, actor);
-                            _ghostManager.UpdateGhost(a.ZdoUserID, a.ZdoID, Vector3.Lerp(a.Position, second.Position, t),
-                                Quaternion.Slerp(a.Rotation, second.Rotation, t), a.ForwardSpeed, a.SidewaySpeed, a.TurnSpeed, a.AnimBools, a.StateF, a.StateI);
-                            _ghostManager.UpdateEquipment(a.ZdoUserID, a.ZdoID, t < 0.5f ? a : second);
-                            _ghostManager.ApplyPose(a, second, t);
-                            _ghostManager.ApplyVisual(a, second, t);
+                            _ghostManager.UpdateGhost(a.ZdoUserID, a.ZdoID, position, rotation, a.ForwardSpeed, a.SidewaySpeed, a.TurnSpeed, a.AnimBools, a.StateF, a.StateI);
+                            _ghostManager.UpdateEquipment(a.ZdoUserID, a.ZdoID, t < 0.5f ? a : following);
+                            _ghostManager.ApplyPose(previous, a, following, later, curve);
+                            _ghostManager.ApplyVisual(previous, a, following, later, t, curve);
                         }
                     }
                     continue;
@@ -374,8 +394,6 @@ namespace cameraTools.Replay
                 if (frameBEntities.TryGetValue(key, out var b))
                 {
                     // Interpolate between frames
-                    var pos = Vector3.Lerp(a.Position, b.Position, t);
-                    var rot = Quaternion.Slerp(a.Rotation, b.Rotation, t);
                     var fwd = Mathf.Lerp(a.ForwardSpeed, b.ForwardSpeed, t);
                     var side = Mathf.Lerp(a.SidewaySpeed, b.SidewaySpeed, t);
                     var turn = Mathf.Lerp(a.TurnSpeed, b.TurnSpeed, t);
@@ -384,7 +402,7 @@ namespace cameraTools.Replay
                     int stateF = (t < 0.5f) ? a.StateF : b.StateF;
                     int stateI = (t < 0.5f) ? a.StateI : b.StateI;
 
-                    _ghostManager.UpdateGhost(a.ZdoUserID, a.ZdoID, pos, rot, fwd, side, turn, bools, stateF, stateI);
+                    _ghostManager.UpdateGhost(a.ZdoUserID, a.ZdoID, position, rotation, fwd, side, turn, bools, stateF, stateI);
                     if (t >= 0.5f) equipSource = b;
                 }
                 else
@@ -395,8 +413,9 @@ namespace cameraTools.Replay
                 }
 
                 _ghostManager.UpdateEquipment(a.ZdoUserID, a.ZdoID, equipSource);
-                _ghostManager.ApplyPose(a, frameBEntities.TryGetValue(key, out EntitySnapshot nextPose) ? nextPose : a, t);
-                _ghostManager.ApplyVisual(a, frameBEntities.TryGetValue(key, out EntitySnapshot nextVisual) ? nextVisual : a, t);
+                _ghostManager.ApplyPose(previous, a, following, later, curve);
+                _ghostManager.ApplyVisual(previous, a, following, later, t, curve);
+                if (a.Kind == 2 && _deaths.TryGetValue(key, out DeathHandover fallen)) _ghostManager.BlendDeath(fallen, _playbackTime);
             }
 
             // Also include entities that only appear in frameB
@@ -412,8 +431,8 @@ namespace cameraTools.Replay
                 _ghostManager.UpdateGhost(b.ZdoUserID, b.ZdoID, b.Position, b.Rotation,
                     b.ForwardSpeed, b.SidewaySpeed, b.TurnSpeed, b.AnimBools, b.StateF, b.StateI);
                 _ghostManager.UpdateEquipment(b.ZdoUserID, b.ZdoID, b);
-                _ghostManager.ApplyPose(b, b, 0f);
-                _ghostManager.ApplyVisual(b, b, 0f);
+                _ghostManager.ApplyPose(b, b, b, b, window);
+                _ghostManager.ApplyVisual(b, b, b, b, 0f, window);
             }
 
             // Prune ghosts for entities no longer present
@@ -466,6 +485,12 @@ namespace cameraTools.Replay
                 }
             }
             if (Isolated) ReplaySession.FollowCamera();
+        }
+
+        private static void Index(ReplayFrame frame, Dictionary<(long, uint), EntitySnapshot> entities)
+        {
+            entities.Clear();
+            foreach (EntitySnapshot entity in frame.Entities) entities[(entity.ZdoUserID, entity.ZdoID)] = entity;
         }
 
         /// <summary>A recorded drop that the live world shows as a placed item. Replays recorded before placed feasts and
