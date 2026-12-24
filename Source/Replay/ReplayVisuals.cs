@@ -109,7 +109,7 @@ namespace cameraTools.Replay
             system.Pause(false);
         }
 
-        /// <summary>Moves the recorded nodes (a ragdoll's bones) along a smooth curve through four samples.</summary>
+        /// <summary>Moves the recorded nodes (a ragdoll's bones, the parts of an effect) along a smooth curve through four samples.</summary>
         internal void ApplyNodes(List<BonePose> before, List<BonePose> first, List<BonePose> second, List<BonePose> after, MotionCurve curve)
         {
             curve = curve.With(before.Count == first.Count, after.Count == first.Count);

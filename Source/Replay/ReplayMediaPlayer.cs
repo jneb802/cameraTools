@@ -74,9 +74,13 @@ namespace cameraTools.Replay
                 int index = Index(track.Frames, time, frame => frame.Time);
                 EffectFrame a = track.Frames[index];
                 EffectFrame b = track.Frames[Mathf.Min(index + 1, track.Frames.Count - 1)];
+                EffectFrame before = track.Frames[Mathf.Max(index - 1, 0)];
+                EffectFrame after = track.Frames[Mathf.Min(index + 2, track.Frames.Count - 1)];
                 float t = Fraction(time, a.Time, b.Time);
-                effect.Root.transform.position = Vector3.Lerp(a.Position, b.Position, t);
-                effect.Root.transform.rotation = Quaternion.Slerp(a.Rotation, b.Rotation, t);
+                MotionCurve curve = new(t, a.Time - before.Time, b.Time - a.Time, after.Time - b.Time);
+                effect.Root.transform.position = curve.At(before.Position, a.Position, b.Position, after.Position);
+                effect.Root.transform.rotation = curve.At(before.Rotation, a.Rotation, b.Rotation, after.Rotation);
+                effect.Visual.ApplyNodes(before.Visual.Nodes, a.Visual.Nodes, b.Visual.Nodes, after.Visual.Nodes, curve);
                 effect.Visual.Apply(a.Visual, b.Visual, t);
             }
             _spawnOnHit.Update(time, paused, speed);

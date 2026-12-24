@@ -150,9 +150,9 @@ namespace cameraTools.Replay
             if (a.Visual != null && _ghosts.TryGetValue(a.ZdoUserID, out Dictionary<uint, GhostInstance> entries)
                 && entries.TryGetValue(a.ZdoID, out GhostInstance ghost))
             {
-                ghost.Visual.Apply(a.Visual, b.Visual ?? a.Visual, fraction);
                 if (a.Visual.Nodes.Count > 0)
                     ghost.Visual.ApplyNodes((before.Visual ?? a.Visual).Nodes, a.Visual.Nodes, (b.Visual ?? a.Visual).Nodes, (after.Visual ?? b.Visual ?? a.Visual).Nodes, curve);
+                ghost.Visual.Apply(a.Visual, b.Visual ?? a.Visual, fraction);
                 if (!ghost.OwnsObject)
                 {
                     // Equipment scripts can add audio sources after the character is created.
