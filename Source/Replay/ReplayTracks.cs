@@ -64,13 +64,18 @@ namespace cameraTools.Replay
         public readonly Dictionary<(long, uint), ActorTrack> ByKey = new();
         public readonly List<ActorTrack> All = new();
 
-        /// <summary>Stage actor ids (and "player") to user:id, from the recording's .stage.json when a ct_stage scene recorded it.</summary>
+        /// <summary>Stage actor and prop ids (and "player") to user:id, from the recording's .stage.json when a ct_stage scene recorded it.</summary>
         public readonly Dictionary<string, string> Names = new(System.StringComparer.OrdinalIgnoreCase);
 
         public ReplayTracks(ReplayFile replay)
         {
             if (replay.SourcePath != null)
-                foreach (KeyValuePair<string, string> pair in Staging.StageMap.Load(replay.SourcePath).actors) Names[pair.Key] = pair.Value;
+            {
+                Staging.StageMap map = Staging.StageMap.Load(replay.SourcePath);
+                // A prop with a recorded track (a cart) can be named like an actor.
+                foreach (KeyValuePair<string, string> pair in map.props) Names[pair.Key] = pair.Value;
+                foreach (KeyValuePair<string, string> pair in map.actors) Names[pair.Key] = pair.Value;
+            }
             foreach (ReplayFrame frame in replay.Frames)
                 foreach (EntitySnapshot entity in frame.Entities)
                 {
