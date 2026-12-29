@@ -447,6 +447,7 @@ namespace cameraTools.Staging
             if (spec.IsFigure) return CreateFigure(spec);
             if (FindFigure(spec.Id) is StagedFigure figure) Remove(figure);
             StagedActor actor;
+            IEnumerable<string> gear = spec.Gear;
             if (spec.IsPlayer)
             {
                 actor = Actor(PlayerId);
@@ -470,6 +471,7 @@ namespace cameraTools.Staging
                 GameObject spawned = Instantiate(prefab, at, first is Vector3 look ? Quaternion.LookRotation(look) : Quaternion.identity);
                 Character character = spawned.GetComponent<Character>() ?? throw new ArgumentException($"{spec.Prefab} is not a creature");
                 if (spec.Level > 1) character.SetLevel(spec.Level);
+                if (character is Humanoid armed) gear = spec.Gear.Where(name => !ChooseSet(armed, name)).ToList();
                 actor = StagedActor.Attach(character, spec.Id, spawned: true);
             }
             foreach (KeyValuePair<string, string> pair in spec.Zdo) actor.ZdoStrings[pair.Key] = pair.Value;
@@ -497,7 +499,7 @@ namespace cameraTools.Staging
                 foreach (ItemDrop.ItemData worn in wearer.GetInventory().GetEquippedItems())
                     if (!spec.Gear.Any(name => StagedActor.FindWeapon(wearer, name) == worn)) wearer.UnequipItem(worn, triggerEquipEffects: false);
             }
-            foreach (string item in spec.Gear) Give(actor, item);
+            foreach (string item in gear) Give(actor, item);
             if (spec.Item.Length > 0) Equip(actor, spec.Item);
             if (spec.State == "sleep") actor.Sleep();
             else if (spec.State == "free") actor.Release(false, null);
@@ -615,6 +617,19 @@ namespace cameraTools.Staging
         private static bool Matches(Character character, string name) =>
             string.Equals(Utils.GetPrefabName(character.gameObject), name, StringComparison.OrdinalIgnoreCase)
             || character.m_name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>
+        /// A new creature picks one of its random item sets in Start (a troll: fists or a log). When one of the sets has
+        /// this item, the creature gets that set. Returns false when no set has it.
+        /// </summary>
+        private static bool ChooseSet(Humanoid creature, string item)
+        {
+            Humanoid.ItemSet? chosen = creature.m_randomSets?.FirstOrDefault(set =>
+                set.m_items?.Any(i => i != null && string.Equals(i.name, item, StringComparison.OrdinalIgnoreCase)) == true);
+            if (chosen == null) return false;
+            creature.m_randomSets = new[] { chosen };
+            return true;
+        }
 
         /// <summary>Puts one of an item in the actor's inventory when it has none, then equips it.</summary>
         private static void Give(StagedActor actor, string prefabName)
