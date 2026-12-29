@@ -728,7 +728,27 @@ namespace cameraTools.Staging
             Vector3 at = spec.At!.Ground();
             GameObject spawned = Instantiate(FindPrefab(spec.Prefab), at, Quaternion.Euler(0f, spec.Facing, 0f));
             if (spawned.GetComponent<ZNetView>() is ZNetView view && view.IsValid()) view.GetZDO().Set(TakeKey, take);
+            if (spec.Items.Count > 0) Fill(spec, spawned);
             return spawned;
+        }
+
+        private static void Fill(StagePropSpec spec, GameObject spawned)
+        {
+            Container container = spawned.GetComponentInChildren<Container>();
+            if (container == null) throw new ArgumentException($"Prop {spec.Id} has 'items' but {spec.Prefab} has no container");
+            Inventory inventory = container.GetInventory();
+            foreach (KeyValuePair<string, int> item in spec.Items)
+                for (int count = 0; count < item.Value; count++)
+                {
+                    Vector2i slot = inventory.FindEmptySlot(true);
+                    if (slot.x < 0) throw new ArgumentException($"Prop {spec.Id}: {spec.Prefab} has no free slot for {item.Key}");
+                    ItemDrop.ItemData data = FindPrefab(item.Key).GetComponent<ItemDrop>().m_itemData.Clone();
+                    data.m_dropPrefab = FindPrefab(item.Key);
+                    data.m_stack = 1;
+                    data.m_gridPos = slot;
+                    inventory.m_inventory.Add(data);
+                }
+            inventory.Changed();
         }
 
         private void SaveHighlights()

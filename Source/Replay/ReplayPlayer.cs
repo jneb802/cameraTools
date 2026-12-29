@@ -12,6 +12,7 @@ namespace cameraTools.Replay
 
         private ReplayFile? _replay;
         private GhostManager? _ghostManager;
+        private readonly Dictionary<(long, uint), CartVisual> _carts = new();
 
         /// <summary>The world ghosts of the overlay replay that exist now.</summary>
         internal IEnumerable<(long User, uint Id, GameObject Object)> WorldGhosts() => _ghostManager?.WorldGhostObjects() ?? System.Linq.Enumerable.Empty<(long, uint, GameObject)>();
@@ -256,6 +257,7 @@ namespace cameraTools.Replay
             _media = null;
             _worldStatePlayer = null;
             _ghostManager?.DestroyAll();
+            _carts.Clear();
             _ghostManager = null;
             _replay = null;
             _events = null;
@@ -368,6 +370,7 @@ namespace cameraTools.Replay
                 {
                     // Replayed as a real object; the recorded frames still control its motion.
                     _scene.Move(a.ZdoUserID, a.ZdoID, position, rotation);
+                    if (a.Kind == CartVisual.Kind) Cart(a, ZNetScene.instance.FindInstance(new ZDOID(a.ZdoUserID, a.ZdoID)))?.Apply(previous, a, following, later, t, curve);
                     if (a.Kind == 0 && !a.IsProjectile)
                     {
                         GameObject actor = ZNetScene.instance.FindInstance(new ZDOID(a.ZdoUserID, a.ZdoID));
@@ -412,6 +415,11 @@ namespace cameraTools.Replay
                         a.ForwardSpeed, a.SidewaySpeed, a.TurnSpeed, a.AnimBools, a.StateF, a.StateI);
                 }
 
+                if (a.Kind == CartVisual.Kind)
+                {
+                    Cart(a, _ghostManager.GetWorldGhostObject(a.ZdoUserID, a.ZdoID))?.Apply(previous, a, following, later, t, curve);
+                    continue;
+                }
                 _ghostManager.UpdateEquipment(a.ZdoUserID, a.ZdoID, equipSource);
                 _ghostManager.ApplyPose(previous, a, following, later, curve);
                 _ghostManager.ApplyVisual(previous, a, following, later, t, curve);
@@ -463,7 +471,7 @@ namespace cameraTools.Replay
                 }
                 else
                     foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
-                        if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || ReplayRecorder.LooseDrop(view) != null))
+                        if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || view.GetComponent<Vagon>() != null || ReplayRecorder.LooseDrop(view) != null))
                             Hide(view.gameObject);
             }
             Builds?.Update(_playbackTime);
@@ -491,6 +499,16 @@ namespace cameraTools.Replay
         {
             entities.Clear();
             foreach (EntitySnapshot entity in frame.Entities) entities[(entity.ZdoUserID, entity.ZdoID)] = entity;
+        }
+
+        /// <summary>The player of a recorded cart's wheels, load and rope on the object that shows the cart now.</summary>
+        private CartVisual? Cart(EntitySnapshot cart, GameObject? root)
+        {
+            if (root == null) return null;
+            (long, uint) key = (cart.ZdoUserID, cart.ZdoID);
+            if (!_carts.TryGetValue(key, out CartVisual visual) || !visual.Shows(root))
+                _carts[key] = visual = new CartVisual(root, ZNetScene.instance.GetPrefab(cart.PrefabHash));
+            return visual;
         }
 
         /// <summary>A recorded drop that the live world shows as a placed item. Replays recorded before placed feasts and

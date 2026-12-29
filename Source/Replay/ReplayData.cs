@@ -7,7 +7,7 @@ namespace cameraTools.Replay
     {
         public bool IsProjectile;
         public List<BonePose>? Pose;
-        public byte Kind; // 0 character, 1 projectile, 2 ragdoll, 3 dropped item
+        public byte Kind; // 0 character, 1 projectile, 2 ragdoll, 3 dropped item, 5 cart (CartVisual)
         public VisualState? Visual;
         // Identity (12 bytes wire: long userID + uint id)
         public long ZdoUserID;
