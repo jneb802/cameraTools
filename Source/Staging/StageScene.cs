@@ -191,7 +191,7 @@ namespace cameraTools.Staging
     {
         public static readonly string[] Kinds =
         {
-            "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
+            "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "pull", "letgo", "block", "parry", "dodge",
             "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "open", "work", "anim"
         };
         /// <summary>What a fake player can do.</summary>

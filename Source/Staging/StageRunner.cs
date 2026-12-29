@@ -400,6 +400,11 @@ namespace cameraTools.Staging
                         drawing.ShowHandItems(onlyRightHand: false, animation: true);
                         ActionFinished(action);
                         break;
+                    case "pull":
+                    case "letgo":
+                        Cart(actor, action.Do == "pull");
+                        ActionFinished(action);
+                        break;
                     default:
                         actor.Begin(action);
                         break;
@@ -722,6 +727,23 @@ namespace cameraTools.Staging
         }
 
         private static string Key(ZDOID id) => $"{id.UserID}:{id.ID}";
+
+        /// <summary>The actor takes the shafts of the nearest cart within 6 metres, or lets go of the cart it pulls.</summary>
+        private static void Cart(StagedActor actor, bool pull)
+        {
+            if (actor.Character is not Humanoid humanoid) throw new InvalidOperationException($"{actor.Id} cannot pull a cart");
+            if (!pull)
+            {
+                Vagon held = Vagon.m_instances.FirstOrDefault(v => v.IsAttached(humanoid)) ?? throw new InvalidOperationException($"{actor.Id} pulls no cart");
+                held.Detach();
+                return;
+            }
+            Vagon cart = Vagon.m_instances.Where(v => Vector3.Distance(v.transform.position, actor.Position) < 6f)
+                .OrderBy(v => Vector3.Distance(v.m_attachPoint.position, actor.Position)).FirstOrDefault() ?? throw new InvalidOperationException($"no cart within 6 m of {actor.Id}");
+            if (!cart.CanAttach(humanoid.gameObject))
+                throw new InvalidOperationException($"{actor.Id} is {Vector3.Distance(humanoid.transform.position + cart.m_attachOffset, cart.m_attachPoint.position):F2} m from the shafts of the cart; the game allows {cart.m_detachDistance:F2} m");
+            cart.AttachTo(humanoid.gameObject);
+        }
 
         private static GameObject SpawnProp(StagePropSpec spec, string take)
         {
