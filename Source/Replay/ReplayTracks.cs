@@ -23,7 +23,7 @@ namespace cameraTools.Replay
         public float Start => Times[0];
         public float End => Times[Times.Count - 1];
         public string Key => User + ":" + Id;
-        public string KindName => IsProjectile ? "projectile" : Kind == 2 ? "ragdoll" : Kind == 3 ? "drop" : Kind == BuildKind ? "build" : Kind == CartVisual.Kind ? "cart" : "actor";
+        public string KindName => IsProjectile ? "projectile" : Kind == 2 ? "ragdoll" : Kind == 3 ? "drop" : Kind == BuildKind ? "build" : Kind == CartVisual.Kind ? "cart" : Kind == ReplayRecorder.TrunkKind ? "trunk" : "actor";
 
         /// <summary>Position and rotation at a replay time, blended between samples the same way playback blends them.</summary>
         public bool Sample(float time, out Vector3 position, out Quaternion rotation)

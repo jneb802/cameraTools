@@ -311,7 +311,9 @@ namespace cameraTools.Replay
                 Ragdoll ragdoll = nview.GetComponent<Ragdoll>();
                 ItemDrop? drop = LooseDrop(nview);
                 Vagon? cart = nview.GetComponent<Vagon>();
-                if (character == null && projectile == null && ragdoll == null && drop == null && cart == null)
+                // A felled trunk falls and rolls: the scene recorder's five samples per second show it in steps.
+                bool trunk = nview.GetComponent<TreeLog>() != null;
+                if (character == null && projectile == null && ragdoll == null && drop == null && cart == null && !trunk)
                 {
                     // Area objects a projectile spawns on impact (a staff's lightning strike) are short-lived network
                     // objects made by Instantiate, not by EffectList, so neither the effect hook nor the scene
@@ -326,7 +328,7 @@ namespace cameraTools.Replay
                 var snapshot = new EntitySnapshot
                 {
                     IsProjectile = projectile != null,
-                    Kind = projectile != null ? (byte)1 : ragdoll != null ? (byte)2 : drop != null ? (byte)3 : (byte)0,
+                    Kind = projectile != null ? (byte)1 : ragdoll != null ? (byte)2 : drop != null ? (byte)3 : trunk ? TrunkKind : (byte)0,
                     ZdoUserID = zdo.m_uid.UserID,
                     ZdoID = zdo.m_uid.ID,
                     PrefabHash = zdo.GetPrefab(),
@@ -382,6 +384,9 @@ namespace cameraTools.Replay
 
             _scene?.Update(frame.Time, ref _estimatedBytes);
         }
+
+        /// <summary>The <see cref="EntitySnapshot.Kind"/> of a felled trunk; 5 is a cart.</summary>
+        internal const byte TrunkKind = 6;
 
         /// <summary>
         /// Adds one character, projectile, ragdoll or item to the frame: its bone pose, equipment, look and visual state.
