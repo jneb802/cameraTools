@@ -23,4 +23,24 @@ namespace cameraTools.Staging
             body.linearVelocity = velocity;
         }
     }
+
+    /// <summary>
+    /// The game moves a flying creature only through its AI, which picks its own height. A staged creature in the air
+    /// goes where its step says (StagedActor.FlyVelocity), with a soft start and stop.
+    /// </summary>
+    [HarmonyPatch(typeof(Character), "UpdateFlying")]
+    internal static class StageCreatureFlyPatch
+    {
+        /// <summary>m/s of speed change in one second.</summary>
+        private const float Acceleration = 60f;
+
+        private static void Prefix(Character __instance, out Vector3 __state) => __state = __instance.m_currentVel;
+
+        private static void Postfix(Character __instance, float dt, Vector3 __state)
+        {
+            if (__instance.m_baseAI == null || StagedActor.Of(__instance.m_baseAI)?.FlyVelocity is not Vector3 wanted) return;
+            __instance.m_currentVel = Vector3.MoveTowards(__state, wanted, Acceleration * dt);
+            __instance.m_body.linearVelocity = __instance.m_currentVel;
+        }
+    }
 }

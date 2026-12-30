@@ -284,7 +284,9 @@ namespace cameraTools.Replay.Shots
                 Transform top = root.transform;
                 (int Count, int Children) now = (top.hierarchyCount, 0);
                 foreach (Transform child in top) now.Children = unchecked(now.Children + child.GetInstanceID() * 397);
-                if (_searchedRoots.TryGetValue(top, out (int Count, int Children) before) && before == now) continue;
+                // A character that moves a weapon between the hand and the back keeps the same number of objects.
+                bool carriesItems = root.GetComponent<VisEquipment>() != null;
+                if (!carriesItems && _searchedRoots.TryGetValue(top, out (int Count, int Children) before) && before == now) continue;
                 _searchedRoots[top] = now;
                 foreach (Transform child in top.GetComponentsInChildren<Transform>(true))
                     if (child != top && wanted.Contains(child.name)) _hiddenChildren.Add(child.gameObject);
