@@ -32,6 +32,8 @@ namespace cameraTools.Replay.Shots
         public List<string> keepInFrame = new();
         /// <summary>What to hide while the shot runs: "drops" hides dropped items and their loot beams; any other entry hides every object whose name starts with it, including objects spawned during the shot. "Player" hides real players only: fake players are named ct_fake_player_&lt;id&gt; ("ct_fake_player" hides them all). Every shot also hides <see cref="AlwaysHidden"/>.</summary>
         public List<string> hide = new();
+        /// <summary>Objects that appear or go during the shot grow to their size or shrink away in a short time, in place of a jump.</summary>
+        public bool softAppearance;
         /// <summary>
         /// Section planes: the shot hides every building piece part whose bounds centre is on the normal side of any
         /// plane, so the inside of a build shows. A vertical plane cuts the build in half; a normal of [0, 1, 0] at a

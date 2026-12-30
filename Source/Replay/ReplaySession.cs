@@ -79,6 +79,7 @@ namespace cameraTools.Replay
             // The game's own Logout, a crash back to the menu or a lost connection also end up here.
             if (ReplayPlayer.IsPlaying) ReplayPlayer.Instance.StopPlayback();
             Active = false;
+            SteadyScene.Standing.Clear();
             Spawned = false;
             Replay = null;
             _terrain = new Dictionary<Vector2s, TerrainPatch>();

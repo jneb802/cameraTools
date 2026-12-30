@@ -22,10 +22,12 @@ namespace cameraTools.Replay
         private readonly ZPackage _package = new();
         private int _cursor;
         private float _time = -1f;
+        private readonly SoftAppearance _appearance = new();
         internal readonly Dictionary<string, int> Missing = new();
 
         internal SceneTimelinePlayer(ReplayFile replay)
         {
+            SoftAppearance.Current = _appearance;
             foreach (SceneObject item in replay.Scene)
             {
                 if (item.States.Count == 0) continue;
@@ -79,11 +81,14 @@ namespace cameraTools.Replay
                 Reconcile(_events[_cursor].Index, time, false);
                 _cursor++;
             }
+            _appearance.Update(time);
         }
 
         internal void Seek(float time)
         {
             _time = time;
+            _appearance.Finish();
+            SteadyScene.Standing.Clear();
             for (int index = 0; index < _objects.Count; index++) Reconcile(index, time, true);
             int low = 0, high = _events.Count;
             while (low < high)
@@ -105,12 +110,18 @@ namespace cameraTools.Replay
             ZDO? zdo = ZDOMan.instance.GetZDO(id);
             if (desired < 0)
             {
-                if (zdo != null) ZDOMan.instance.HandleDestroyedZDO(id);
+                if (zdo == null) return;
+                if (!seeking && SoftAppearance.Enabled && IsStill(zdo, out GameObject shown)) _appearance.Shrink(id, shown, time);
+                else ZDOMan.instance.HandleDestroyedZDO(id);
                 return;
             }
+            _appearance.Keep(id);
             SceneState state = item.States[desired];
+            // A new owner or a new time stamp raises the object's revision with the same data. Nothing to show again.
+            if (zdo != null && applied >= 0 && state.Position == item.States[applied].Position && Same(state.Data, item.States[applied].Data)) return;
             if (zdo == null)
             {
+                if (!seeking && SoftAppearance.Enabled) _appearance.Expect(id);
                 zdo = ZDOMan.instance.CreateNewZDO(id, state.Position, item.Prefab);
                 Load(zdo, state);
                 return;
@@ -119,6 +130,19 @@ namespace cameraTools.Replay
             Load(zdo, state);
             bool frequent = desired > 0 && state.Time - item.States[desired - 1].Time < FrequentChangeSeconds;
             Refresh(zdo, seeking || !frequent, seeking);
+        }
+
+        private static bool Same(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int index = 0; index < a.Length; index++) if (a[index] != b[index]) return false;
+            return true;
+        }
+
+        private static bool IsStill(ZDO zdo, out GameObject shown)
+        {
+            shown = ZNetScene.instance.m_instances.TryGetValue(zdo, out ZNetView view) && view != null ? view.gameObject : null!;
+            return shown != null && SoftAppearance.StandsStill(shown);
         }
 
         private static int StateAt(List<SceneState> states, float time)
@@ -153,6 +177,8 @@ namespace cameraTools.Replay
             if (view.GetComponent<Character>() != null && !seeking) return;
             WearNTear wear = view.GetComponent<WearNTear>();
             if (wear != null) { wear.UpdateVisual(false); return; }
+            // A root's sap level is read continuously, and it does not change how the root looks.
+            if (view.GetComponent<ResourceRoot>() != null) return;
             if (rebuild && view.GetComponent<TerrainComp>() == null) ZNetScene.instance.Destroy(view.gameObject);
         }
     }
