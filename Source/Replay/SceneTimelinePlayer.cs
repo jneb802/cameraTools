@@ -88,6 +88,7 @@ namespace cameraTools.Replay
         {
             _time = time;
             _appearance.Finish();
+            SteadyScene.Standing.Clear();
             for (int index = 0; index < _objects.Count; index++) Reconcile(index, time, true);
             int low = 0, high = _events.Count;
             while (low < high)

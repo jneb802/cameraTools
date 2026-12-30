@@ -79,14 +79,20 @@ namespace cameraTools.Replay
             }
         }
 
-        /// <summary>The plants that stand in each grass patch now, as kind and number, with the replay time at which the
-        /// ground was last flat enough for each.</summary>
-        internal static readonly Dictionary<Vector2Int, Dictionary<(int Kind, int Index), float>> Standing = new();
-        private const float SteepSeconds = 1f;
+        /// <summary>The plants that stand in a grass patch, as kind and number: the part of the full size that each has, and
+        /// the replay time at which the ground was last flat enough for it.</summary>
+        internal sealed class Plants : Dictionary<(int Kind, int Index), (float Size, float FlatAt)>
+        {
+            internal readonly float Time = ReplayPlayer.Instance.PlaybackTime;
+        }
 
-        /// <summary>The game's own grass rules (ClutterSystem.GenerateVegPatch) with two differences. Every plant takes
-        /// all its random values first, so a plant that is left out does not move the plants after it. A plant that stands
-        /// leaves only when the ground stays steep: it is steep for a moment while a recorded change moves along it.</summary>
+        internal static readonly Dictionary<Vector2Int, Plants> Standing = new();
+        private const float SteepSeconds = 1f, PlantSeconds = 0.3f;
+
+        /// <summary>The game's own grass rules (ClutterSystem.GenerateVegPatch) with three differences. Every plant
+        /// takes all its random values first, so a plant that is left out does not move the plants after it. A plant that
+        /// stands leaves only when the ground stays steep: it is steep for a moment while a recorded change moves along it.
+        /// After a change of the ground a plant grows or shrinks in a short time.</summary>
         [HarmonyPatch(typeof(ClutterSystem), nameof(ClutterSystem.GenerateVegPatch))]
         private static class GrassPlacePatch
         {
@@ -98,18 +104,22 @@ namespace cameraTools.Replay
             }
         }
 
-        private static ClutterSystem.PatchData? Generate(ClutterSystem system, Vector2Int patchID, float size)
+        private static ClutterSystem.PatchData? Generate(ClutterSystem system, Vector2Int patchID, float width)
         {
             Vector3 center = system.GetVegPatchCenter(patchID);
-            float half = size / 2f;
+            float half = width / 2f;
             Heightmap.Biome biomes = system.GetPatchBiomes(center, half);
             if (biomes == Heightmap.Biome.None) return null;
             UnityEngine.Random.State state = UnityEngine.Random.state;
             ClutterSystem.PatchData patch = system.AllocatePatch();
             patch.center = center;
-            float now = ReplayPlayer.Instance.PlaybackTime;
-            Dictionary<(int Kind, int Index), float>? stood = system.m_patches.ContainsKey(patchID) && Standing.TryGetValue(patchID, out Dictionary<(int Kind, int Index), float> before) ? before : null;
-            Dictionary<(int Kind, int Index), float> standing = new();
+            Plants standing = new();
+            Plants? stood = system.m_patches.ContainsKey(patchID) && Standing.TryGetValue(patchID, out Plants before) ? before : null;
+            // While the replay stands still, as before the first picture of a render, the grass takes its final state at once.
+            if (stood != null && standing.Time == stood.Time) stood = null;
+            // A patch rests while its ground does not change, so the first step after that is one short one.
+            float passed = stood == null ? 0f : Mathf.Clamp(standing.Time - stood.Time, 0f, 0.05f);
+            bool changing = false;
             Standing[patchID] = standing;
             for (int kind = 0; kind < system.m_clutter.Count; kind++)
             {
@@ -143,35 +153,25 @@ namespace cameraTools.Replay
                         if (fractal < clutter.m_fractalTresholdMin || fractal > clutter.m_fractalTresholdMax) continue;
                     }
                     if (!system.GetGroundInfo(place, out Vector3 point, out Vector3 normal, out Heightmap map, out Heightmap.Biome biome) || (clutter.m_biome & biome) == Heightmap.Biome.None) continue;
-                    float altitude = point.y - system.m_waterLevel;
-                    if (altitude < clutter.m_minAlt || altitude > clutter.m_maxAlt) continue;
-                    float flatAt = now;
-                    if (normal.y < flattest || normal.y > steepest)
-                    {
-                        if (stood == null || !stood.TryGetValue((kind, index), out flatAt) || Mathf.Abs(now - flatAt) > SteepSeconds) continue;
-                    }
-                    if (clutter.m_minOceanDepth != clutter.m_maxOceanDepth)
-                    {
-                        float depth = map.GetOceanDepth(place);
-                        if (depth < clutter.m_minOceanDepth || depth > clutter.m_maxOceanDepth) continue;
-                    }
-                    if (clutter.m_minVegetation != clutter.m_maxVegetation)
-                    {
-                        float vegetation = map.GetVegetationMask(point);
-                        if (vegetation > clutter.m_maxVegetation || vegetation < clutter.m_minVegetation) continue;
-                    }
-                    if (!clutter.m_onCleared || !clutter.m_onUncleared)
-                    {
-                        bool cleared = map.IsCleared(point);
-                        if ((clutter.m_onCleared && !cleared) || (clutter.m_onUncleared && cleared)) continue;
-                    }
-                    standing[(kind, index)] = flatAt;
+                    (float Size, float FlatAt) plant = default;
+                    bool stands = stood != null && stood.TryGetValue((kind, index), out plant);
+                    if (!stands) plant = (stood == null ? 1f : 0f, float.MinValue);
+                    if (normal.y >= flattest && normal.y <= steepest) plant.FlatAt = standing.Time;
+                    bool fits = standing.Time - plant.FlatAt <= SteepSeconds && Fits(system, clutter, map, place, point);
+                    if (!fits && !stands) continue;
+                    if (stood != null) plant.Size = Mathf.MoveTowards(plant.Size, fits ? 1f : 0f, passed / PlantSeconds);
+                    if (!fits && plant.Size <= 0f) continue;
+                    changing |= !fits || plant.Size < 1f;
+                    standing[(kind, index)] = plant;
+                    float size = Mathf.Max(0.02f, Mathf.SmoothStep(0f, 1f, plant.Size));
                     if (clutter.m_snapToWater) point.y = system.m_waterLevel;
                     point.y += lift;
                     Quaternion rotation = clutter.m_terrainTilt ? Quaternion.AngleAxis(turn, normal) : Quaternion.Euler(0f, turn, 0f);
                     if (!clutter.m_instanced)
                     {
-                        patch.m_objects.Add(UnityEngine.Object.Instantiate(clutter.m_prefab, point, rotation, system.m_grassRoot.transform));
+                        GameObject single = UnityEngine.Object.Instantiate(clutter.m_prefab, point, rotation, system.m_grassRoot.transform);
+                        single.transform.localScale *= size;
+                        patch.m_objects.Add(single);
                         continue;
                     }
                     if (renderer == null)
@@ -181,11 +181,32 @@ namespace cameraTools.Replay
                         renderer.m_lodMaxDistance = Mathf.Min(renderer.m_lodMaxDistance, system.m_distance - system.m_grassPatchSize / 2f);
                         patch.m_objects.Add(holder);
                     }
-                    renderer.AddInstance(point, rotation, scale);
+                    renderer.AddInstance(point, rotation, scale * size);
                 }
             }
             UnityEngine.Random.state = state;
+            if (changing) patch.m_reset = system.m_forceRebuild = true;
             return patch;
+        }
+
+        /// <summary>The game's rules that a change of the ground can break, without the slope.</summary>
+        private static bool Fits(ClutterSystem system, ClutterSystem.Clutter clutter, Heightmap map, Vector3 place, Vector3 point)
+        {
+            float altitude = point.y - system.m_waterLevel;
+            if (altitude < clutter.m_minAlt || altitude > clutter.m_maxAlt) return false;
+            if (clutter.m_minOceanDepth != clutter.m_maxOceanDepth)
+            {
+                float depth = map.GetOceanDepth(place);
+                if (depth < clutter.m_minOceanDepth || depth > clutter.m_maxOceanDepth) return false;
+            }
+            if (clutter.m_minVegetation != clutter.m_maxVegetation)
+            {
+                float vegetation = map.GetVegetationMask(point);
+                if (vegetation > clutter.m_maxVegetation || vegetation < clutter.m_minVegetation) return false;
+            }
+            if (clutter.m_onCleared && clutter.m_onUncleared) return true;
+            bool cleared = map.IsCleared(point);
+            return cleared ? clutter.m_onCleared : clutter.m_onUncleared;
         }
     }
 
