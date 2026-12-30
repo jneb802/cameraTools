@@ -238,9 +238,9 @@ namespace cameraTools.Replay.Shots
         // Renderers and lights a shot hid, with the state to restore.
         private readonly Dictionary<Renderer, bool> _hiddenRenderers = new();
         private readonly Dictionary<Light, bool> _hiddenLights = new();
-        // Child objects found by exact name, and when the scene is searched again.
+        // Child objects found by exact name, and the size and the direct children of each searched scene root.
         private readonly HashSet<GameObject> _hiddenChildren = new();
-        private float _nextChildSearch;
+        private readonly Dictionary<Transform, (int Count, int Children)> _searchedRoots = new();
         // Piece renderers and lights on the hidden side of the shot's cut planes.
         private readonly HashSet<Component> _cutParts = new();
 
@@ -257,23 +257,37 @@ namespace cameraTools.Replay.Shots
             HideCut();
             if (names.Count == 0) return;
             // A name entry also hides any object with exactly that name that is not a scene root, such as the
-            // dashed AreaMarker circle of a crafting station, without hiding the station. Replayed pieces are not
-            // all listed by ZNetScene, so search the whole scene, at most twice a second; Hide runs every frame,
-            // so renderers added later under a match are hidden too.
-            if (Time.realtimeSinceStartup >= _nextChildSearch)
-            {
-                _nextChildSearch = Time.realtimeSinceStartup + 0.5f;
-                foreach (Transform transform in UnityEngine.Object.FindObjectsOfType<Transform>())
-                {
-                    if (transform.parent != null && names.Any(n => string.Equals(transform.name, n, StringComparison.OrdinalIgnoreCase))) _hiddenChildren.Add(transform.gameObject);
-                }
-            }
+            // dashed AreaMarker circle of a crafting station, without hiding the station.
+            FindHiddenChildren(names);
             foreach (GameObject child in _hiddenChildren) if (child != null) Hide(child);
             // Effects that the game spawns locally while the replay plays (fire smoke) are scene roots that
             // ZNetScene does not list, so name entries also check the scene's root objects.
             foreach (GameObject root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
             {
                 if (NameMatches(root.name, names)) Hide(root);
+            }
+        }
+
+        /// <summary>
+        /// Finds child objects with exactly one of the names. A room can hold a hundred thousand objects, so each scene root is
+        /// searched when it is new and again only when objects were added to it or left it. Inactive objects are found
+        /// too: the game can show them later.
+        /// </summary>
+        private void FindHiddenChildren(List<string> names)
+        {
+            HashSet<string> wanted = new(names, StringComparer.OrdinalIgnoreCase);
+            IEnumerable<GameObject> roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
+            // Objects that the game keeps between scenes are in a scene of their own, where this component is too.
+            if (gameObject.scene != UnityEngine.SceneManagement.SceneManager.GetActiveScene()) roots = roots.Concat(gameObject.scene.GetRootGameObjects());
+            foreach (GameObject root in roots)
+            {
+                Transform top = root.transform;
+                (int Count, int Children) now = (top.hierarchyCount, 0);
+                foreach (Transform child in top) now.Children = unchecked(now.Children + child.GetInstanceID() * 397);
+                if (_searchedRoots.TryGetValue(top, out (int Count, int Children) before) && before == now) continue;
+                _searchedRoots[top] = now;
+                foreach (Transform child in top.GetComponentsInChildren<Transform>(true))
+                    if (child != top && wanted.Contains(child.name)) _hiddenChildren.Add(child.gameObject);
             }
         }
 
@@ -336,7 +350,7 @@ namespace cameraTools.Replay.Shots
             _hiddenRenderers.Clear();
             _hiddenLights.Clear();
             _hiddenChildren.Clear();
-            _nextChildSearch = 0f;
+            _searchedRoots.Clear();
             _cutParts.Clear();
         }
 
