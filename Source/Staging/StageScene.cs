@@ -227,6 +227,8 @@ namespace cameraTools.Staging
         /// instead of walking into it. The player stays in fly mode after the walk.
         /// </summary>
         public float? Fly;
+        /// <summary>attack, creature in the air: it flies at its target at this speed (m/s) until the hit frame. Null: it stays in place.</summary>
+        public float? Dive;
         /// <summary>A player walk that ends in a running jump at its last point, without stopping; fires jumped and landed.</summary>
         public bool Jump;
 
@@ -298,6 +300,7 @@ namespace cameraTools.Staging
                 To = StageTarget.Parse(json["to"]),
                 Stop = json.Value<float?>("stop"),
                 Fly = json.Value<float?>("fly"),
+                Dive = json.Value<float?>("dive"),
                 Jump = json.Value<bool?>("jump") ?? false,
                 Toward = StageTarget.Parse(json["toward"]),
                 At = StageTarget.Parse(json["at"]),

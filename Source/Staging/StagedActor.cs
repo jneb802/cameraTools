@@ -440,8 +440,16 @@ namespace cameraTools.Staging
 
         // ---- creature steps (called from the AI update in place of the creature's own AI) ----
 
+        /// <summary>The velocity StageFlyPatch gives a creature in the air (a Seeker after its take-off), or null for the game's own.</summary>
+        public Vector3? FlyVelocity;
+        /// <summary>How far from its target's centre a dive ends, across the ground.</summary>
+        private const float DiveGap = 1.7f;
+        /// <summary>How near a point in the air counts as arrived.</summary>
+        private const float FlyArrive = 0.4f;
+
         public void StepCreature(float dt)
         {
+            FlyVelocity = null;
             if (AI == null || Character.IsDead()) return;
             switch (Mode)
             {
@@ -517,8 +525,9 @@ namespace cameraTools.Staging
             }
             Vector3 point = PointAt(_index);
             bool run = action.Pace != "walk";
-            float distance = Utils.DistanceXZ(point, Position);
-            if (distance < (_index == action.ToIndex ? ToArrive : run ? RunArrive : WalkArrive))
+            bool flying = Character.IsFlying();
+            float distance = flying ? Vector3.Distance(point, Position) : Utils.DistanceXZ(point, Position);
+            if (distance < (flying ? FlyArrive : _index == action.ToIndex ? ToArrive : run ? RunArrive : WalkArrive))
             {
                 NextLeg();
                 return;
@@ -527,6 +536,16 @@ namespace cameraTools.Staging
             {
                 StageRunner.Instance?.Log(this, $"walk stuck before point {_index + 1}/{action.Points.Count}, {distance:F1} m short");
                 Finish("stuck", null);
+                return;
+            }
+            if (flying)
+            {
+                // Straight through the air to the point's own height, slowing down near it. The game's MoveTo would
+                // choose its own height above the ground.
+                AI!.StopMoving();
+                Vector3 to = point - Position;
+                if ((action.Toward != null && action.Toward.Present ? Flat(action.Toward.Ground() - Position) : Flat(to)) is Vector3 ahead) AI.LookTowards(ahead);
+                FlyVelocity = to.normalized * Mathf.Min(run ? Character.m_flyFastSpeed : Character.m_flySlowSpeed, distance * 2.5f);
                 return;
             }
             // The game's MoveTo counts itself arrived within 1 m running (0.5 m walking), so the last metre to a 'to'
@@ -546,6 +565,7 @@ namespace cameraTools.Staging
             if (_waitingForEnd)
             {
                 AI!.StopMoving();
+                if (action.Dive is float dive && action.Toward != null && action.Toward.Present && Character.IsFlying() && Character.InAttack()) DiveAt(action.Toward.Ground(), dive);
                 if (Character.InAttack()) return;
                 _waitingForEnd = false;
                 _nextStart = Time.time + action.Gap;
@@ -599,6 +619,14 @@ namespace cameraTools.Staging
                 _nextStart = Time.time;
                 _deadline = Time.time + AttackStartTimeout;
             }
+        }
+
+        /// <summary>Flies at a target's feet until DiveGap metres in front of it, then stays there for the hit.</summary>
+        private void DiveAt(Vector3 feet, float speed)
+        {
+            Vector3 back = Flat(Position - feet) ?? -Character.transform.forward;
+            Vector3 to = feet + back.normalized * DiveGap - Position;
+            FlyVelocity = to.normalized * Mathf.Min(speed, to.magnitude * 8f);
         }
 
         /// <summary>An attack started: records what it is, for a parry that answers it, and fires windup.</summary>
