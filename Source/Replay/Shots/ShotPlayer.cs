@@ -164,6 +164,7 @@ namespace cameraTools.Replay.Shots
             _mode = mode;
             _at = new ShotTime(Clamp(time), 0f, evaluator.FreezeAt(Clamp(time)) != null);
             _hasSmoothLook = false;
+            SoftAppearance.Enabled = evaluator.Shot.softAppearance;
             player.Seek(_at.Replay);
             player.SetPaused(false);
             player.Clock = Clock;

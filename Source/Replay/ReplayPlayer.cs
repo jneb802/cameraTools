@@ -249,6 +249,8 @@ namespace cameraTools.Replay
             if (_environment != null) EnvironmentPlayer.Restore();
             _environment = null;
             _scene = null;
+            SoftAppearance.Current = null;
+            SoftAppearance.Enabled = false;
             _structures?.Dispose();
             _structures = null;
             _recordedCamera = false;
