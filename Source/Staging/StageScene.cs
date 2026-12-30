@@ -191,7 +191,7 @@ namespace cameraTools.Staging
     {
         public static readonly string[] Kinds =
         {
-            "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "block", "parry", "dodge",
+            "hold", "walk", "face", "attack", "press", "release", "wake", "sleep", "place", "equip", "unequip", "sheathe", "draw", "pull", "letgo", "block", "parry", "dodge",
             "step", "backstep", "strafe", "circle", "guide", "health", "sit", "craft", "emote", "light", "open", "work", "anim"
         };
         /// <summary>What a fake player can do.</summary>
@@ -511,13 +511,15 @@ namespace cameraTools.Staging
         }
     }
 
-    /// <summary>An object a scene places: {"id", "prefab", "at": [x, z] or [x, y, z], "facing": degrees}.</summary>
+    /// <summary>An object a scene places: {"id", "prefab", "at": [x, z] or [x, y, z], "facing": degrees, "items": {"IronScrap": 18}}.</summary>
     internal sealed class StagePropSpec
     {
         public string Id = "";
         public string Prefab = "";
         public StageTarget? At;
         public float Facing;
+        /// <summary>Item prefab names and how many slots of the object's container each one fills with one item.</summary>
+        public Dictionary<string, int> Items = new(StringComparer.Ordinal);
 
         public static StagePropSpec Parse(JObject json)
         {
@@ -529,6 +531,8 @@ namespace cameraTools.Staging
                 Facing = json.Value<float?>("facing") ?? 0f
             };
             if (spec.At == null) throw new ArgumentException($"Prop {spec.Id} needs 'at'");
+            if (json["items"] is JObject items)
+                foreach (JProperty item in items.Properties()) spec.Items[item.Name] = (int)item.Value;
             return spec;
         }
     }

@@ -23,7 +23,7 @@ namespace cameraTools.Replay
         public float Start => Times[0];
         public float End => Times[Times.Count - 1];
         public string Key => User + ":" + Id;
-        public string KindName => IsProjectile ? "projectile" : Kind == 2 ? "ragdoll" : Kind == 3 ? "drop" : Kind == BuildKind ? "build" : "actor";
+        public string KindName => IsProjectile ? "projectile" : Kind == 2 ? "ragdoll" : Kind == 3 ? "drop" : Kind == BuildKind ? "build" : Kind == CartVisual.Kind ? "cart" : Kind == ReplayRecorder.TrunkKind ? "trunk" : "actor";
 
         /// <summary>Position and rotation at a replay time, blended between samples the same way playback blends them.</summary>
         public bool Sample(float time, out Vector3 position, out Quaternion rotation)
@@ -64,13 +64,18 @@ namespace cameraTools.Replay
         public readonly Dictionary<(long, uint), ActorTrack> ByKey = new();
         public readonly List<ActorTrack> All = new();
 
-        /// <summary>Stage actor ids (and "player") to user:id, from the recording's .stage.json when a ct_stage scene recorded it.</summary>
+        /// <summary>Stage actor and prop ids (and "player") to user:id, from the recording's .stage.json when a ct_stage scene recorded it.</summary>
         public readonly Dictionary<string, string> Names = new(System.StringComparer.OrdinalIgnoreCase);
 
         public ReplayTracks(ReplayFile replay)
         {
             if (replay.SourcePath != null)
-                foreach (KeyValuePair<string, string> pair in Staging.StageMap.Load(replay.SourcePath).actors) Names[pair.Key] = pair.Value;
+            {
+                Staging.StageMap map = Staging.StageMap.Load(replay.SourcePath);
+                // A prop with a recorded track (a cart) can be named like an actor.
+                foreach (KeyValuePair<string, string> pair in map.props) Names[pair.Key] = pair.Value;
+                foreach (KeyValuePair<string, string> pair in map.actors) Names[pair.Key] = pair.Value;
+            }
             foreach (ReplayFrame frame in replay.Frames)
                 foreach (EntitySnapshot entity in frame.Entities)
                 {

@@ -310,7 +310,10 @@ namespace cameraTools.Replay
                 Projectile projectile = nview.GetComponent<Projectile>();
                 Ragdoll ragdoll = nview.GetComponent<Ragdoll>();
                 ItemDrop? drop = LooseDrop(nview);
-                if (character == null && projectile == null && ragdoll == null && drop == null)
+                Vagon? cart = nview.GetComponent<Vagon>();
+                // A felled trunk falls and rolls: the scene recorder's five samples per second show it in steps.
+                bool trunk = nview.GetComponent<TreeLog>() != null;
+                if (character == null && projectile == null && ragdoll == null && drop == null && cart == null && !trunk)
                 {
                     // Area objects a projectile spawns on impact (a staff's lightning strike) are short-lived network
                     // objects made by Instantiate, not by EffectList, so neither the effect hook nor the scene
@@ -325,7 +328,7 @@ namespace cameraTools.Replay
                 var snapshot = new EntitySnapshot
                 {
                     IsProjectile = projectile != null,
-                    Kind = projectile != null ? (byte)1 : ragdoll != null ? (byte)2 : drop != null ? (byte)3 : (byte)0,
+                    Kind = projectile != null ? (byte)1 : ragdoll != null ? (byte)2 : drop != null ? (byte)3 : trunk ? TrunkKind : (byte)0,
                     ZdoUserID = zdo.m_uid.UserID,
                     ZdoID = zdo.m_uid.ID,
                     PrefabHash = zdo.GetPrefab(),
@@ -352,7 +355,8 @@ namespace cameraTools.Replay
                     ZDOID owner = projectile.m_owner.GetZDOID();
                     _currentReplay.ProjectileOwners[(snapshot.ZdoUserID, snapshot.ZdoID)] = (owner.UserID, owner.ID);
                 }
-                AddEntity(frame, snapshot, nview.gameObject, character, ragdoll != null, elapsed);
+                if (cart != null) CartVisual.Record(cart, ref snapshot);
+                AddEntity(frame, snapshot, nview.gameObject, character, ragdoll != null || cart != null, elapsed);
             }
 
             // Fake players (ct_stage) have no ZDO; they are recorded as characters under their own keys.
@@ -381,11 +385,14 @@ namespace cameraTools.Replay
             _scene?.Update(frame.Time, ref _estimatedBytes);
         }
 
+        /// <summary>The <see cref="EntitySnapshot.Kind"/> of a felled trunk; 5 is a cart.</summary>
+        internal const byte TrunkKind = 6;
+
         /// <summary>
         /// Adds one character, projectile, ragdoll or item to the frame: its bone pose, equipment, look and visual state.
         /// A character whose Animator has not run yet is left out of the frame.
         /// </summary>
-        private void AddEntity(ReplayFrame frame, EntitySnapshot snapshot, GameObject root, Character? character, bool ragdoll, float elapsed)
+        private void AddEntity(ReplayFrame frame, EntitySnapshot snapshot, GameObject root, Character? character, bool nodes, float elapsed)
         {
             ReplayFile replay = _currentReplay!;
             (long, uint) key = (snapshot.ZdoUserID, snapshot.ZdoID);
@@ -453,7 +460,7 @@ namespace cameraTools.Replay
                 info.HairColor = zdo?.GetVec3(ZDOVars.s_hairColor, Vector3.one) ?? visEquip.m_hairColor;
                 replay.Actors[key] = info;
             }
-            snapshot.Visual = ReplayVisuals.Capture(root, ragdoll, ref _estimatedBytes);
+            snapshot.Visual = ReplayVisuals.Capture(root, nodes, ref _estimatedBytes);
             if (_actors.Add(key))
                 replay.Info.Prefabs[snapshot.PrefabHash] = Utils.GetPrefabName(root);
             frame.Entities.Add(snapshot);

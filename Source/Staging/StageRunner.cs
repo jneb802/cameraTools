@@ -400,6 +400,11 @@ namespace cameraTools.Staging
                         drawing.ShowHandItems(onlyRightHand: false, animation: true);
                         ActionFinished(action);
                         break;
+                    case "pull":
+                    case "letgo":
+                        Cart(actor, action.Do == "pull");
+                        ActionFinished(action);
+                        break;
                     default:
                         actor.Begin(action);
                         break;
@@ -442,6 +447,7 @@ namespace cameraTools.Staging
             if (spec.IsFigure) return CreateFigure(spec);
             if (FindFigure(spec.Id) is StagedFigure figure) Remove(figure);
             StagedActor actor;
+            IEnumerable<string> gear = spec.Gear;
             if (spec.IsPlayer)
             {
                 actor = Actor(PlayerId);
@@ -465,6 +471,7 @@ namespace cameraTools.Staging
                 GameObject spawned = Instantiate(prefab, at, first is Vector3 look ? Quaternion.LookRotation(look) : Quaternion.identity);
                 Character character = spawned.GetComponent<Character>() ?? throw new ArgumentException($"{spec.Prefab} is not a creature");
                 if (spec.Level > 1) character.SetLevel(spec.Level);
+                if (character is Humanoid armed) gear = spec.Gear.Where(name => !ChooseSet(armed, name)).ToList();
                 actor = StagedActor.Attach(character, spec.Id, spawned: true);
             }
             foreach (KeyValuePair<string, string> pair in spec.Zdo) actor.ZdoStrings[pair.Key] = pair.Value;
@@ -492,7 +499,7 @@ namespace cameraTools.Staging
                 foreach (ItemDrop.ItemData worn in wearer.GetInventory().GetEquippedItems())
                     if (!spec.Gear.Any(name => StagedActor.FindWeapon(wearer, name) == worn)) wearer.UnequipItem(worn, triggerEquipEffects: false);
             }
-            foreach (string item in spec.Gear) Give(actor, item);
+            foreach (string item in gear) Give(actor, item);
             if (spec.Item.Length > 0) Equip(actor, spec.Item);
             if (spec.State == "sleep") actor.Sleep();
             else if (spec.State == "free") actor.Release(false, null);
@@ -611,6 +618,19 @@ namespace cameraTools.Staging
             string.Equals(Utils.GetPrefabName(character.gameObject), name, StringComparison.OrdinalIgnoreCase)
             || character.m_name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
 
+        /// <summary>
+        /// A new creature picks one of its random item sets in Start (a troll: fists or a log). When one of the sets has
+        /// this item, the creature gets that set. Returns false when no set has it.
+        /// </summary>
+        private static bool ChooseSet(Humanoid creature, string item)
+        {
+            Humanoid.ItemSet? chosen = creature.m_randomSets?.FirstOrDefault(set =>
+                set.m_items?.Any(i => i != null && string.Equals(i.name, item, StringComparison.OrdinalIgnoreCase)) == true);
+            if (chosen == null) return false;
+            creature.m_randomSets = new[] { chosen };
+            return true;
+        }
+
         /// <summary>Puts one of an item in the actor's inventory when it has none, then equips it.</summary>
         private static void Give(StagedActor actor, string prefabName)
         {
@@ -723,12 +743,49 @@ namespace cameraTools.Staging
 
         private static string Key(ZDOID id) => $"{id.UserID}:{id.ID}";
 
+        /// <summary>The actor takes the shafts of the nearest cart within 6 metres, or lets go of the cart it pulls.</summary>
+        private static void Cart(StagedActor actor, bool pull)
+        {
+            if (actor.Character is not Humanoid humanoid) throw new InvalidOperationException($"{actor.Id} cannot pull a cart");
+            if (!pull)
+            {
+                Vagon held = Vagon.m_instances.FirstOrDefault(v => v.IsAttached(humanoid)) ?? throw new InvalidOperationException($"{actor.Id} pulls no cart");
+                held.Detach();
+                return;
+            }
+            Vagon cart = Vagon.m_instances.Where(v => Vector3.Distance(v.transform.position, actor.Position) < 6f)
+                .OrderBy(v => Vector3.Distance(v.m_attachPoint.position, actor.Position)).FirstOrDefault() ?? throw new InvalidOperationException($"no cart within 6 m of {actor.Id}");
+            if (!cart.CanAttach(humanoid.gameObject))
+                throw new InvalidOperationException($"{actor.Id} is {Vector3.Distance(humanoid.transform.position + cart.m_attachOffset, cart.m_attachPoint.position):F2} m from the shafts of the cart; the game allows {cart.m_detachDistance:F2} m");
+            cart.AttachTo(humanoid.gameObject);
+        }
+
         private static GameObject SpawnProp(StagePropSpec spec, string take)
         {
             Vector3 at = spec.At!.Ground();
             GameObject spawned = Instantiate(FindPrefab(spec.Prefab), at, Quaternion.Euler(0f, spec.Facing, 0f));
             if (spawned.GetComponent<ZNetView>() is ZNetView view && view.IsValid()) view.GetZDO().Set(TakeKey, take);
+            if (spec.Items.Count > 0) Fill(spec, spawned);
             return spawned;
+        }
+
+        private static void Fill(StagePropSpec spec, GameObject spawned)
+        {
+            Container container = spawned.GetComponentInChildren<Container>();
+            if (container == null) throw new ArgumentException($"Prop {spec.Id} has 'items' but {spec.Prefab} has no container");
+            Inventory inventory = container.GetInventory();
+            foreach (KeyValuePair<string, int> item in spec.Items)
+                for (int count = 0; count < item.Value; count++)
+                {
+                    Vector2i slot = inventory.FindEmptySlot(true);
+                    if (slot.x < 0) throw new ArgumentException($"Prop {spec.Id}: {spec.Prefab} has no free slot for {item.Key}");
+                    ItemDrop.ItemData data = FindPrefab(item.Key).GetComponent<ItemDrop>().m_itemData.Clone();
+                    data.m_dropPrefab = FindPrefab(item.Key);
+                    data.m_stack = 1;
+                    data.m_gridPos = slot;
+                    inventory.m_inventory.Add(data);
+                }
+            inventory.Changed();
         }
 
         private void SaveHighlights()
