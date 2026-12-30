@@ -67,8 +67,26 @@ namespace cameraTools.Replay
             }
         }
 
-        /// <summary>The game's own grass rules (ClutterSystem.GenerateVegPatch). The only difference: every plant takes
-        /// all its random values first, so a plant that is left out does not move the plants after it.</summary>
+        /// <summary>The same limit for the leaves that fall from trees.</summary>
+        [HarmonyPatch(typeof(ZNetScene), nameof(ZNetScene.CreateObject))]
+        private static class LeafSizePatch
+        {
+            private static void Postfix(GameObject __result)
+            {
+                if (!ReplaySession.Active || __result == null || __result.GetComponent<TreeBase>() == null) return;
+                foreach (ParticleSystemRenderer renderer in __result.GetComponentsInChildren<ParticleSystemRenderer>(true))
+                    renderer.maxParticleSize = Mathf.Min(renderer.maxParticleSize, 0.015f);
+            }
+        }
+
+        /// <summary>The plants that stand in each grass patch now, as kind and number, with the replay time at which the
+        /// ground was last flat enough for each.</summary>
+        internal static readonly Dictionary<Vector2Int, Dictionary<(int Kind, int Index), float>> Standing = new();
+        private const float SteepSeconds = 1f;
+
+        /// <summary>The game's own grass rules (ClutterSystem.GenerateVegPatch) with two differences. Every plant takes
+        /// all its random values first, so a plant that is left out does not move the plants after it. A plant that stands
+        /// leaves only when the ground stays steep: it is steep for a moment while a recorded change moves along it.</summary>
         [HarmonyPatch(typeof(ClutterSystem), nameof(ClutterSystem.GenerateVegPatch))]
         private static class GrassPlacePatch
         {
@@ -89,6 +107,10 @@ namespace cameraTools.Replay
             UnityEngine.Random.State state = UnityEngine.Random.state;
             ClutterSystem.PatchData patch = system.AllocatePatch();
             patch.center = center;
+            float now = ReplayPlayer.Instance.PlaybackTime;
+            Dictionary<(int Kind, int Index), float>? stood = system.m_patches.ContainsKey(patchID) && Standing.TryGetValue(patchID, out Dictionary<(int Kind, int Index), float> before) ? before : null;
+            Dictionary<(int Kind, int Index), float> standing = new();
+            Standing[patchID] = standing;
             for (int kind = 0; kind < system.m_clutter.Count; kind++)
             {
                 ClutterSystem.Clutter clutter = system.m_clutter[kind];
@@ -122,7 +144,12 @@ namespace cameraTools.Replay
                     }
                     if (!system.GetGroundInfo(place, out Vector3 point, out Vector3 normal, out Heightmap map, out Heightmap.Biome biome) || (clutter.m_biome & biome) == Heightmap.Biome.None) continue;
                     float altitude = point.y - system.m_waterLevel;
-                    if (altitude < clutter.m_minAlt || altitude > clutter.m_maxAlt || normal.y < flattest || normal.y > steepest) continue;
+                    if (altitude < clutter.m_minAlt || altitude > clutter.m_maxAlt) continue;
+                    float flatAt = now;
+                    if (normal.y < flattest || normal.y > steepest)
+                    {
+                        if (stood == null || !stood.TryGetValue((kind, index), out flatAt) || Mathf.Abs(now - flatAt) > SteepSeconds) continue;
+                    }
                     if (clutter.m_minOceanDepth != clutter.m_maxOceanDepth)
                     {
                         float depth = map.GetOceanDepth(place);
@@ -138,6 +165,7 @@ namespace cameraTools.Replay
                         bool cleared = map.IsCleared(point);
                         if ((clutter.m_onCleared && !cleared) || (clutter.m_onUncleared && cleared)) continue;
                     }
+                    standing[(kind, index)] = flatAt;
                     if (clutter.m_snapToWater) point.y = system.m_waterLevel;
                     point.y += lift;
                     Quaternion rotation = clutter.m_terrainTilt ? Quaternion.AngleAxis(turn, normal) : Quaternion.Euler(0f, turn, 0f);
