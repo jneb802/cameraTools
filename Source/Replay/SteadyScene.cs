@@ -41,6 +41,18 @@ namespace cameraTools.Replay
             }
         }
 
+        /// <summary>The game shows the ground in detail only in the zones near the camera. Behind that it is a coarse picture
+        /// without roads, and a far hill changes in one frame when the camera comes near. A replay session simulates nothing,
+        /// so it uses the largest simulation distance of the game's settings.</summary>
+        [HarmonyPatch(typeof(ZNet), nameof(ZNet.GetSyncedSimulationDistance))]
+        private static class FarGroundPatch
+        {
+            private static void Postfix(ref SimulationDistance __result)
+            {
+                if (ReplaySession.Active) __result = new SimulationDistance(5, 2);
+            }
+        }
+
         /// <summary>Snow, rain and motes fall close around the camera. One that passes directly before the lens fills a large
         /// part of the picture for one or two frames and looks like a flash. This limits the size on the screen.</summary>
         [HarmonyPatch(typeof(EnvMan), nameof(EnvMan.SetParticleArrayEnabled))]
@@ -155,7 +167,7 @@ namespace cameraTools.Replay
     /// </summary>
     internal sealed class SoftAppearance
     {
-        internal const float GrowSeconds = 0.3f, ShrinkSeconds = 0.35f;
+        internal const float GrowSeconds = 0.3f, ShrinkSeconds = 0.6f;
         internal static SoftAppearance? Current;
         internal static bool Enabled;
 
@@ -168,15 +180,30 @@ namespace cameraTools.Replay
 
         internal void Expect(ZDOID id) => _expected.Add(id);
 
-        internal void Shrink(ZDOID id, GameObject shown, float time) => _shrinking.Add((id, shown, shown.transform.localScale, time));
+        /// <summary>An object that leaves while it still grows shrinks from the size it has now.</summary>
+        internal void Shrink(ZDOID id, GameObject shown, float time)
+        {
+            Vector3 scale = shown.transform.localScale;
+            float grown = 1f;
+            int index = _growing.FindIndex(entry => entry.Object == shown);
+            if (index >= 0)
+            {
+                scale = _growing[index].Scale;
+                grown = Mathf.Clamp01((time - _growing[index].Start) / GrowSeconds);
+                _growing.RemoveAt(index);
+            }
+            _shrinking.Add((id, shown, scale, time - (1f - grown) * ShrinkSeconds));
+        }
 
-        /// <summary>An object that comes back while it still shrinks has its size again and stays.</summary>
+        /// <summary>An object that comes back while it still shrinks grows again from the size it has now.</summary>
         internal void Keep(ZDOID id)
         {
             for (int index = _shrinking.Count - 1; index >= 0; index--)
             {
-                if (_shrinking[index].Id != id) continue;
-                if (_shrinking[index].Object != null) _shrinking[index].Object.transform.localScale = _shrinking[index].Scale;
+                (ZDOID shrinking, GameObject shown, Vector3 scale, float start) = _shrinking[index];
+                if (shrinking != id) continue;
+                float left = 1f - Mathf.Clamp01((_time - start) / ShrinkSeconds);
+                _growing.Add((shown, scale, _time - left * GrowSeconds));
                 _shrinking.RemoveAt(index);
             }
         }
