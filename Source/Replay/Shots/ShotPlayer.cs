@@ -250,6 +250,7 @@ namespace cameraTools.Replay.Shots
             List<string> hide = _evaluator.Shot.HiddenNames();
             bool drops = hide.Any(h => string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase));
             List<string> names = hide.Where(h => !string.Equals(h, "drops", StringComparison.OrdinalIgnoreCase)).ToList();
+            SteadyScene.HiddenGrass = names;
             foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
             {
                 if (view != null && ((drops && ReplayRecorder.LooseDrop(view) != null) || NameMatches(view.name, names))) Hide(view.gameObject);
@@ -349,6 +350,7 @@ namespace cameraTools.Replay.Shots
         {
             foreach (KeyValuePair<Renderer, bool> entry in _hiddenRenderers) if (entry.Key != null) entry.Key.enabled = entry.Value;
             foreach (KeyValuePair<Light, bool> entry in _hiddenLights) if (entry.Key != null) entry.Key.enabled = entry.Value;
+            SteadyScene.HiddenGrass = new();
             _hiddenRenderers.Clear();
             _hiddenLights.Clear();
             _hiddenChildren.Clear();

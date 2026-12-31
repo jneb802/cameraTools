@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using UnityEngine;
 
@@ -14,18 +15,24 @@ namespace cameraTools.Replay
     /// </summary>
     internal static class SteadyScene
     {
+        /// <summary>Starts of the names of grass prefabs that the playing shot hides, for example "instanced_vass" for reeds
+        /// that stand through a bridge. Grass has no renderer that a shot can switch off.</summary>
+        internal static List<string> HiddenGrass = new();
+
         [HarmonyPatch(typeof(InstanceRenderer), nameof(InstanceRenderer.CustomUpdate))]
         private static class GrassAmountPatch
         {
-            private static void Prefix(InstanceRenderer __instance)
+            private static bool Prefix(InstanceRenderer __instance)
             {
-                if (!ReplaySession.Active || !__instance.m_useLod) return;
+                if (HiddenGrass.Any(name => __instance.name.StartsWith(name, StringComparison.OrdinalIgnoreCase))) return false;
+                if (!ReplaySession.Active || !__instance.m_useLod) return true;
                 Camera camera = Utils.GetMainCamera();
-                if (camera == null) return;
+                if (camera == null) return true;
                 Vector3 eye = camera.transform.position, place = __instance.transform.position;
                 float distance = __instance.m_useXZLodDistance ? Utils.DistanceXZ(eye, place) : Vector3.Distance(eye, place);
                 __instance.m_lodCount = (1f - Utils.LerpStep(__instance.m_lodMinDistance, __instance.m_lodMaxDistance, distance)) * __instance.m_instanceCount;
                 __instance.m_firstFrame = false;
+                return true;
             }
         }
 
