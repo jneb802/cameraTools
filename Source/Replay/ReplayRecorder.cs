@@ -313,7 +313,9 @@ namespace cameraTools.Replay
                 Vagon? cart = nview.GetComponent<Vagon>();
                 // A felled trunk falls and rolls: the scene recorder's five samples per second show it in steps.
                 bool trunk = nview.GetComponent<TreeLog>() != null;
-                if (character == null && projectile == null && ragdoll == null && drop == null && cart == null && !trunk)
+                // The Valkyrie has no Character. It flies the player, so it needs a sample with every frame too.
+                bool valkyrie = nview.GetComponent<Valkyrie>() != null;
+                if (character == null && projectile == null && ragdoll == null && drop == null && cart == null && !trunk && !valkyrie)
                 {
                     // Area objects a projectile spawns on impact (a staff's lightning strike) are short-lived network
                     // objects made by Instantiate, not by EffectList, so neither the effect hook nor the scene

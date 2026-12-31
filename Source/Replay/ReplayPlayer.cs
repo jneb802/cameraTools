@@ -473,7 +473,7 @@ namespace cameraTools.Replay
                 }
                 else
                     foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
-                        if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || view.GetComponent<Vagon>() != null || ReplayRecorder.LooseDrop(view) != null))
+                        if (view != null && (view.GetComponent<Character>() != null || view.GetComponent<Projectile>() != null || view.GetComponent<Ragdoll>() != null || view.GetComponent<Vagon>() != null || view.GetComponent<Valkyrie>() != null || ReplayRecorder.LooseDrop(view) != null))
                             Hide(view.gameObject);
             }
             Builds?.Update(_playbackTime);
