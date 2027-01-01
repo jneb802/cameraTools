@@ -404,7 +404,8 @@ namespace cameraTools.Replay
             List<MonoBehaviour> remaining = new List<MonoBehaviour>(ghost.GetComponentsInChildren<MonoBehaviour>(true));
             // VisEquipment needs the view during Awake. With forceDisableInit set,
             // ZNetView destroys itself without creating or registering a ZDO.
-            remaining.RemoveAll(behavior => behavior is VisEquipment || behavior is ZNetView);
+            // ValheimEndgame's AscendantLook only changes how a boss is drawn. Without it the replay shows the vanilla body.
+            remaining.RemoveAll(behavior => behavior is VisEquipment || behavior is ZNetView || IsBossLook(behavior.GetType()));
             while (remaining.Count > 0)
             {
                 int removable = remaining.FindIndex(candidate => !remaining.Exists(other => other != candidate && Requires(other, candidate)));
@@ -413,6 +414,13 @@ namespace cameraTools.Replay
                 remaining.RemoveAt(removable);
                 Object.DestroyImmediate(component);
             }
+        }
+
+        private static bool IsBossLook(System.Type? type)
+        {
+            for (; type != null && type != typeof(MonoBehaviour); type = type.BaseType)
+                if (type.FullName == "ValheimEndgame.AscendantLook") return true;
+            return false;
         }
 
         private static bool Requires(MonoBehaviour dependent, MonoBehaviour dependency)
